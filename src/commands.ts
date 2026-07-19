@@ -6,7 +6,7 @@ import {runProjectManager} from './project-manager-runner.js';
 import {runSelector} from './selector.js';
 import {renderZshInit} from './shell.js';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 
 export interface CliContext {
   cwd: string;

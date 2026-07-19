@@ -27,7 +27,8 @@ export function ProjectSelector({
   const safeSelectedIndex = filteredProjects.length
     ? Math.min(selectedIndex, filteredProjects.length - 1)
     : 0;
-  const visibleCount = Math.max(1, (stdout.rows ?? 24) - 4);
+  const selectedProject = filteredProjects[safeSelectedIndex];
+  const visibleCount = Math.max(1, (stdout.rows ?? 24) - 5);
   const startIndex = Math.min(
     Math.max(0, safeSelectedIndex - visibleCount + 1),
     Math.max(0, filteredProjects.length - visibleCount),
@@ -127,15 +128,18 @@ export function ProjectSelector({
               <Text {...(selected ? {color: 'cyan' as const} : {})} bold={selected}>
                 {selected ? '›' : ' '} {sanitize(project.name)}
               </Text>
-              <Text dimColor wrap="truncate-end">
-                {' '}{sanitize(project.path)}
-              </Text>
             </Box>
           );
         })
       ) : (
         <Text color="yellow">No matching projects.</Text>
       )}
+      <Box height={1} overflow="hidden">
+        <Text dimColor>Path: </Text>
+        <Text dimColor wrap="truncate-start">
+          {selectedProject ? sanitize(selectedProject.path) : '—'}
+        </Text>
+      </Box>
       <Text dimColor>↑↓ Move · Enter Select · Esc Cancel</Text>
     </Box>
   );

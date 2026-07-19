@@ -69,7 +69,7 @@ my-tui projects remove ~/Documents/workspace/reactnative/dailydo
 pj
 ```
 
-문자를 입력하면 프로젝트명과 전체 경로를 검색합니다. `↑`/`↓`로 이동하고 `Enter`로 선택합니다. `Esc`는 취소하고 `Ctrl+C`는 중단합니다.
+목록에는 프로젝트 라벨만 표시하고, 현재 선택한 프로젝트의 전체 경로는 하단 `Path` 줄에 표시합니다. 문자를 입력하면 프로젝트명과 전체 경로를 검색합니다. `↑`/`↓`로 이동하고 `Enter`로 선택합니다. `Esc`는 취소하고 `Ctrl+C`는 중단합니다.
 
 ## 설정 파일
 

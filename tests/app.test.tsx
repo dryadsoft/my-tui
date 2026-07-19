@@ -19,6 +19,30 @@ const projects: Project[] = [
 ];
 
 describe('ProjectSelector', () => {
+  it('shows labels in rows and only the selected project path in the detail line', async () => {
+    const instance = render(
+      <ProjectSelector
+        projects={projects}
+        onSelect={vi.fn()}
+        onCancel={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    );
+
+    const initialFrame = instance.lastFrame() ?? '';
+    expect(initialFrame.split('\n').find(line => line.includes('› Alpha'))?.trim()).toBe(
+      '› Alpha',
+    );
+    expect(initialFrame).toContain('Path: /work/Alpha');
+    expect(initialFrame).not.toContain('/개발/베타 Project');
+
+    instance.stdin.write('\u001B[B');
+    await renderTick();
+    const movedFrame = instance.lastFrame() ?? '';
+    expect(movedFrame).toContain('Path: /개발/베타 Project');
+    expect(movedFrame).not.toContain('/work/Alpha');
+  });
+
   it('filters by project path and selects with Enter', async () => {
     const onSelect = vi.fn();
     const instance = render(
@@ -88,6 +112,7 @@ describe('ProjectSelector', () => {
     first.stdin.write('zzz');
     await renderTick();
     expect(first.lastFrame()).toContain('No matching projects.');
+    expect(first.lastFrame()).toContain('Path: —');
     first.stdin.write('\u007F');
     await renderTick();
     expect(first.lastFrame()).toContain('Search: zz');
