@@ -3,11 +3,11 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {afterEach, describe, expect, it} from 'vitest';
 import {
-  addRoot,
+  addProject,
   defaultConfig,
   getConfigPath,
   readConfig,
-  removeRoot,
+  removeProject,
   writeConfig,
 } from '../src/config.js';
 
@@ -38,47 +38,62 @@ describe('config', () => {
     );
   });
 
-  it('adds, updates, writes, reads, and removes a canonical root', async () => {
+  it('adds, updates, writes, reads, and removes a canonical project', async () => {
     const directory = await makeTemporaryDirectory();
     const rootPath = path.join(directory, 'projects');
     const configPath = path.join(directory, 'config', 'config.json');
     await mkdir(rootPath);
 
-    const added = await addRoot(defaultConfig(), './projects', undefined, {
+    const added = await addProject(defaultConfig(), './projects', undefined, {
       cwd: directory,
       home: directory,
     });
     const canonicalRootPath = await realpath(rootPath);
-    expect(added.root).toEqual({path: canonicalRootPath, label: 'projects'});
+    expect(added.project).toEqual({path: canonicalRootPath, label: 'projects'});
 
-    const updated = await addRoot(added.config, rootPath, 'Work', {
+    const updated = await addProject(added.config, rootPath, 'Work', {
       cwd: directory,
       home: directory,
     });
-    expect(updated.config.roots).toEqual([{path: canonicalRootPath, label: 'Work'}]);
+    expect(updated.config.projects).toEqual([{path: canonicalRootPath, label: 'Work'}]);
 
     await writeConfig(configPath, updated.config);
     await expect(readConfig(configPath)).resolves.toEqual(updated.config);
-    expect(await readFile(configPath, 'utf8')).toContain('"version": 1');
+    expect(await readFile(configPath, 'utf8')).toContain('"version": 2');
 
-    const removed = await removeRoot(updated.config, rootPath, {
+    const removed = await removeProject(updated.config, rootPath, {
       cwd: directory,
       home: directory,
     });
     expect(removed.removed?.label).toBe('Work');
-    expect(removed.config.roots).toEqual([]);
+    expect(removed.config.projects).toEqual([]);
   });
 
-  it('removes a registered root after its directory is deleted', async () => {
+  it('removes a registered project after its directory is deleted', async () => {
     const directory = await makeTemporaryDirectory();
     const rootPath = path.join(directory, 'gone');
     await mkdir(rootPath);
-    const added = await addRoot(defaultConfig(), rootPath, undefined);
+    const added = await addProject(defaultConfig(), rootPath, undefined);
     const canonicalRootPath = await realpath(rootPath);
     await rm(rootPath, {recursive: true});
 
-    const removed = await removeRoot(added.config, rootPath);
+    const removed = await removeProject(added.config, rootPath);
     expect(removed.removed?.path).toBe(canonicalRootPath);
+  });
+
+  it('converts each v1 root into one v2 project without expanding children', async () => {
+    const directory = await makeTemporaryDirectory();
+    const configPath = path.join(directory, 'config.json');
+    const legacyPath = path.join(directory, 'workspace');
+    await writeFile(configPath, JSON.stringify({
+      version: 1,
+      roots: [{path: legacyPath, label: 'workspace'}],
+    }), 'utf8');
+
+    await expect(readConfig(configPath)).resolves.toEqual({
+      version: 2,
+      projects: [{path: legacyPath, label: 'workspace'}],
+    });
   });
 
   it('reports malformed and unsupported config data', async () => {
@@ -94,10 +109,10 @@ describe('config', () => {
 
   it('rejects invalid paths and labels', async () => {
     const directory = await makeTemporaryDirectory();
-    await expect(addRoot(defaultConfig(), `${directory}\nunsafe`, undefined)).rejects.toThrow(
+    await expect(addProject(defaultConfig(), `${directory}\nunsafe`, undefined)).rejects.toThrow(
       'cannot contain',
     );
-    await expect(addRoot(defaultConfig(), directory, 'bad\tlabel')).rejects.toThrow(
+    await expect(addProject(defaultConfig(), directory, 'bad\tlabel')).rejects.toThrow(
       'control characters',
     );
   });

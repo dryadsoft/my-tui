@@ -7,20 +7,14 @@ const projects: Project[] = [
   {
     name: 'Alpha',
     path: '/work/Alpha',
-    rootLabel: 'work',
-    rootPath: '/work',
   },
   {
     name: '베타 Project',
     path: '/개발/베타 Project',
-    rootLabel: '개발',
-    rootPath: '/개발',
   },
   {
     name: 'Gamma',
     path: '/server/Gamma',
-    rootLabel: 'server',
-    rootPath: '/server',
   },
 ];
 

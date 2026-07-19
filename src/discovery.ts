@@ -1,13 +1,10 @@
-import {readdir, realpath, stat} from 'node:fs/promises';
-import path from 'node:path';
-import type {AppConfig, Project, ProjectRoot} from './types.js';
-
-const UNSAFE_SHELL_OUTPUT = /[\0\r\n]/u;
+import {realpath, stat} from 'node:fs/promises';
+import type {AppConfig, Project, ProjectEntry} from './types.js';
 
 export interface DiscoveryResult {
   projects: Project[];
   warnings: string[];
-  readableRootCount: number;
+  readableProjectCount: number;
 }
 
 interface DiscoveredProject extends Project {
@@ -15,16 +12,13 @@ interface DiscoveredProject extends Project {
 }
 
 export async function discoverProjects(config: AppConfig): Promise<DiscoveryResult> {
-  const results = await Promise.all(config.roots.map(discoverRoot));
-  const warnings = results.flatMap(result => result.warnings);
-  const readableRootCount = results.filter(result => result.readable).length;
+  const results = await Promise.all(config.projects.map(discoverProject));
+  const warnings = results.flatMap(result => result.warning ? [result.warning] : []);
   const projectsByCanonicalPath = new Map<string, DiscoveredProject>();
 
   for (const result of results) {
-    for (const project of result.projects) {
-      if (!projectsByCanonicalPath.has(project.canonicalPath)) {
-        projectsByCanonicalPath.set(project.canonicalPath, project);
-      }
+    if (result.project && !projectsByCanonicalPath.has(result.project.canonicalPath)) {
+      projectsByCanonicalPath.set(result.project.canonicalPath, result.project);
     }
   }
 
@@ -32,64 +26,35 @@ export async function discoverProjects(config: AppConfig): Promise<DiscoveryResu
     .map(({canonicalPath: _canonicalPath, ...project}) => project)
     .sort(compareProjects);
 
-  return {projects, warnings, readableRootCount};
+  return {
+    projects,
+    warnings,
+    readableProjectCount: projectsByCanonicalPath.size,
+  };
 }
 
-async function discoverRoot(root: ProjectRoot): Promise<{
-  projects: DiscoveredProject[];
-  warnings: string[];
-  readable: boolean;
+async function discoverProject(entry: ProjectEntry): Promise<{
+  project?: DiscoveredProject;
+  warning?: string;
 }> {
-  let entries;
   try {
-    entries = await readdir(root.path, {withFileTypes: true});
+    const metadata = await stat(entry.path);
+    if (!metadata.isDirectory()) {
+      return {warning: `Configured project is not a directory: ${entry.label} (${entry.path})`};
+    }
+
+    return {
+      project: {
+        name: entry.label,
+        path: entry.path,
+        canonicalPath: await realpath(entry.path),
+      },
+    };
   } catch (error) {
     return {
-      projects: [],
-      warnings: [`Cannot read root "${root.label}" (${root.path}): ${errorMessage(error)}`],
-      readable: false,
+      warning: `Cannot read project "${entry.label}" (${entry.path}): ${errorMessage(error)}`,
     };
   }
-
-  const warnings: string[] = [];
-  const candidates = await Promise.all(
-    entries
-      .filter(entry => !entry.name.startsWith('.'))
-      .map(async entry => {
-        const projectPath = path.join(root.path, entry.name);
-        if (UNSAFE_SHELL_OUTPUT.test(projectPath)) {
-          warnings.push(`Skipped a path with an unsupported newline or NUL: ${root.label}`);
-          return undefined;
-        }
-
-        try {
-          const isDirectory = entry.isDirectory()
-            ? true
-            : entry.isSymbolicLink() && (await stat(projectPath)).isDirectory();
-          if (!isDirectory) {
-            return undefined;
-          }
-
-          return {
-            name: entry.name,
-            path: projectPath,
-            rootLabel: root.label,
-            rootPath: root.path,
-            canonicalPath: await realpath(projectPath),
-          } satisfies DiscoveredProject;
-        } catch {
-          return undefined;
-        }
-      }),
-  );
-
-  return {
-    projects: candidates.filter(
-      (project): project is DiscoveredProject => project !== undefined,
-    ),
-    warnings,
-    readable: true,
-  };
 }
 
 function compareProjects(left: Project, right: Project): number {

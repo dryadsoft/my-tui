@@ -1,4 +1,4 @@
-import {mkdir, rm, symlink, writeFile} from 'node:fs/promises';
+import {mkdir, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {afterEach, describe, expect, it} from 'vitest';
@@ -16,65 +16,64 @@ afterEach(async () => {
 });
 
 describe('discoverProjects', () => {
-  it('finds direct child directories, includes symlinks, and deduplicates real paths', async () => {
+  it('returns each configured directory as one project without reading its children', async () => {
     const directory = await makeTemporaryDirectory();
-    const firstRoot = path.join(directory, 'first');
-    const secondRoot = path.join(directory, 'second');
-    await mkdir(path.join(firstRoot, 'alpha10'), {recursive: true});
-    await mkdir(path.join(firstRoot, 'Alpha2'));
-    await mkdir(path.join(firstRoot, '.hidden'));
-    await mkdir(path.join(firstRoot, 'nested', 'ignored'), {recursive: true});
-    await mkdir(path.join(secondRoot, 'Beta'), {recursive: true});
-    await writeFile(path.join(firstRoot, 'README.md'), 'not a project');
-    await symlink(path.join(firstRoot, 'Alpha2'), path.join(secondRoot, 'AlphaAlias'));
+    const alpha = path.join(directory, 'Alpha');
+    const beta = path.join(directory, 'Beta');
+    await mkdir(path.join(alpha, 'nested', 'ignored'), {recursive: true});
+    await mkdir(path.join(beta, 'another-child'), {recursive: true});
 
     const result = await discoverProjects(config([
-      {path: firstRoot, label: 'first'},
-      {path: secondRoot, label: 'second'},
+      {path: beta, label: 'Beta Project'},
+      {path: alpha, label: 'Alpha Project'},
     ]));
 
     expect(result.warnings).toEqual([]);
-    expect(result.readableRootCount).toBe(2);
-    expect(result.projects.map(project => project.name)).toEqual([
-      'Alpha2',
-      'alpha10',
-      'Beta',
-      'nested',
+    expect(result.readableProjectCount).toBe(2);
+    expect(result.projects).toEqual([
+      {name: 'Alpha Project', path: alpha},
+      {name: 'Beta Project', path: beta},
     ]);
-    expect(result.projects.find(project => project.name === 'AlphaAlias')).toBeUndefined();
+    expect(result.projects.some(project => project.path.includes('nested'))).toBe(false);
   });
 
-  it('warns and continues when one root is unavailable', async () => {
+  it('warns and continues when one configured project is unavailable', async () => {
     const directory = await makeTemporaryDirectory();
-    const availableRoot = path.join(directory, 'available');
-    await mkdir(path.join(availableRoot, 'project'), {recursive: true});
+    const available = path.join(directory, 'available');
+    await mkdir(available);
 
     const result = await discoverProjects(config([
       {path: path.join(directory, 'missing'), label: 'missing'},
-      {path: availableRoot, label: 'available'},
+      {path: available, label: 'available'},
     ]));
 
-    expect(result.projects.map(project => project.name)).toEqual(['project']);
-    expect(result.readableRootCount).toBe(1);
+    expect(result.projects).toEqual([{name: 'available', path: available}]);
+    expect(result.readableProjectCount).toBe(1);
     expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toContain('Cannot read root "missing"');
+    expect(result.warnings[0]).toContain('Cannot read project "missing"');
   });
 
-  it('skips paths that cannot be safely returned through the shell protocol', async () => {
+  it('rejects configured files and deduplicates canonical directories', async () => {
     const directory = await makeTemporaryDirectory();
-    const root = path.join(directory, 'root');
-    await mkdir(path.join(root, 'bad\nname'), {recursive: true});
+    const project = path.join(directory, 'project');
+    const file = path.join(directory, 'README.md');
+    await mkdir(project);
+    await writeFile(file, 'not a directory');
 
-    const result = await discoverProjects(config([{path: root, label: 'root'}]));
+    const result = await discoverProjects(config([
+      {path: project, label: 'First'},
+      {path: project, label: 'Duplicate'},
+      {path: file, label: 'File'},
+    ]));
 
-    expect(result.projects).toEqual([]);
-    expect(result.readableRootCount).toBe(1);
-    expect(result.warnings[0]).toContain('unsupported newline or NUL');
+    expect(result.projects).toEqual([{name: 'First', path: project}]);
+    expect(result.readableProjectCount).toBe(1);
+    expect(result.warnings[0]).toContain('Configured project is not a directory');
   });
 });
 
-function config(roots: AppConfig['roots']): AppConfig {
-  return {version: 1, roots};
+function config(projects: AppConfig['projects']): AppConfig {
+  return {version: 2, projects};
 }
 
 async function makeTemporaryDirectory(): Promise<string> {

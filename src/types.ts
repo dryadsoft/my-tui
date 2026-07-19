@@ -1,16 +1,24 @@
-export interface ProjectRoot {
+export interface ProjectEntry {
   path: string;
   label: string;
 }
 
 export interface AppConfig {
-  version: 1;
-  roots: ProjectRoot[];
+  version: 2;
+  projects: ProjectEntry[];
 }
 
 export interface Project {
   name: string;
   path: string;
-  rootLabel: string;
-  rootPath: string;
+}
+
+export interface BrowseDirectory {
+  name: string;
+  path: string;
+}
+
+export interface ProjectSelectionDiff {
+  added: number;
+  removed: number;
 }

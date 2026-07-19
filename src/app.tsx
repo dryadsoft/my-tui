@@ -123,12 +123,12 @@ export function ProjectSelector({
           const index = startIndex + offset;
           const selected = index === safeSelectedIndex;
           return (
-            <Box key={`${project.rootPath}:${project.path}`} height={1} overflow="hidden">
+            <Box key={project.path} height={1} overflow="hidden">
               <Text {...(selected ? {color: 'cyan' as const} : {})} bold={selected}>
                 {selected ? '›' : ' '} {sanitize(project.name)}
               </Text>
               <Text dimColor wrap="truncate-end">
-                {' '}[{sanitize(project.rootLabel)}] {sanitize(project.path)}
+                {' '}{sanitize(project.path)}
               </Text>
             </Box>
           );

@@ -1,10 +1,12 @@
 import {parseArgs} from 'node:util';
-import {addRoot, getConfigPath, readConfig, removeRoot, writeConfig} from './config.js';
+import {diffProjectSelections} from './browser.js';
+import {addProject, getConfigPath, readConfig, removeProject, writeConfig} from './config.js';
 import {discoverProjects} from './discovery.js';
+import {runProjectManager} from './project-manager-runner.js';
 import {runSelector} from './selector.js';
 import {renderZshInit} from './shell.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.3.0';
 
 export interface CliContext {
   cwd: string;
@@ -15,7 +17,17 @@ export interface CliContext {
   stderr: NodeJS.WriteStream;
 }
 
-export async function runCli(argv: string[], context: CliContext): Promise<number> {
+export interface CliDependencies {
+  runProjectManager: typeof runProjectManager;
+}
+
+const defaultDependencies: CliDependencies = {runProjectManager};
+
+export async function runCli(
+  argv: string[],
+  context: CliContext,
+  dependencies: CliDependencies = defaultDependencies,
+): Promise<number> {
   try {
     if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
       context.stdout.write(helpText());
@@ -28,8 +40,13 @@ export async function runCli(argv: string[], context: CliContext): Promise<numbe
 
     const [command, ...args] = argv;
     switch (command) {
+      case 'projects':
+        return await runProjects(args, context, dependencies);
       case 'roots':
-        return await runRoots(args, context);
+        context.stderr.write(
+          'Warning: `my-tui roots` is deprecated; use `my-tui projects`.\n',
+        );
+        return await runProjects(args, context, dependencies);
       case 'select':
         return await runSelect(context);
       case 'init':
@@ -47,7 +64,11 @@ export async function runCli(argv: string[], context: CliContext): Promise<numbe
   }
 }
 
-async function runRoots(args: string[], context: CliContext): Promise<number> {
+async function runProjects(
+  args: string[],
+  context: CliContext,
+  dependencies: CliDependencies,
+): Promise<number> {
   const [action, ...actionArgs] = args;
   const configPath = getConfigPath(context.env, context.home);
   const config = await readConfig(configPath);
@@ -60,29 +81,48 @@ async function runRoots(args: string[], context: CliContext): Promise<number> {
         allowPositionals: true,
         strict: true,
       });
-      if (parsed.positionals.length !== 1) {
-        throw new Error('Usage: my-tui roots add <path> [--label <label>]');
+      if (parsed.positionals.length === 0) {
+        if (parsed.values.label) {
+          throw new Error('`--label` requires a project path.');
+        }
+        const result = await dependencies.runProjectManager(config, context.cwd, {
+          stdin: context.stdin,
+          stdout: context.stdout,
+          stderr: context.stderr,
+        });
+        if (result.exitCode !== 0 || !result.saved) {
+          return result.exitCode;
+        }
+        const diff = diffProjectSelections(result.initialProjects, result.projects);
+        await writeConfig(configPath, {version: 2, projects: result.projects});
+        context.stdout.write(
+          `Added ${diff.added}, removed ${diff.removed}, total ${result.projects.length}.\n`,
+        );
+        return 0;
       }
-      const result = await addRoot(config, parsed.positionals[0]!, parsed.values.label, {
+      if (parsed.positionals.length !== 1) {
+        throw new Error('Usage: my-tui projects add [path] [--label <label>]');
+      }
+      const result = await addProject(config, parsed.positionals[0]!, parsed.values.label, {
         cwd: context.cwd,
         home: context.home,
       });
       await writeConfig(configPath, result.config);
       context.stdout.write(
-        `${result.updated ? 'Saved' : 'Already registered'}: ${result.root.label} (${result.root.path})\n`,
+        `${result.updated ? 'Saved' : 'Already registered'}: ${result.project.label} (${result.project.path})\n`,
       );
       return 0;
     }
     case 'remove': {
       if (actionArgs.length !== 1) {
-        throw new Error('Usage: my-tui roots remove <path>');
+        throw new Error('Usage: my-tui projects remove <path>');
       }
-      const result = await removeRoot(config, actionArgs[0]!, {
+      const result = await removeProject(config, actionArgs[0]!, {
         cwd: context.cwd,
         home: context.home,
       });
       if (!result.removed) {
-        throw new Error(`Root is not registered: ${actionArgs[0]}`);
+        throw new Error(`Project is not registered: ${actionArgs[0]}`);
       }
       await writeConfig(configPath, result.config);
       context.stdout.write(`Removed: ${result.removed.label} (${result.removed.path})\n`);
@@ -90,35 +130,35 @@ async function runRoots(args: string[], context: CliContext): Promise<number> {
     }
     case 'list':
       if (actionArgs.length !== 0) {
-        throw new Error('Usage: my-tui roots list');
+        throw new Error('Usage: my-tui projects list');
       }
-      if (!config.roots.length) {
-        context.stdout.write('No project roots configured.\n');
+      if (!config.projects.length) {
+        context.stdout.write('No projects configured.\n');
         return 0;
       }
-      for (const root of config.roots) {
-        context.stdout.write(`${root.label}\t${root.path}\n`);
+      for (const project of config.projects) {
+        context.stdout.write(`${project.label}\t${project.path}\n`);
       }
       return 0;
     default:
-      throw new Error('Usage: my-tui roots add|remove|list');
+      throw new Error('Usage: my-tui projects add|remove|list');
   }
 }
 
 async function runSelect(context: CliContext): Promise<number> {
   const configPath = getConfigPath(context.env, context.home);
   const config = await readConfig(configPath);
-  if (!config.roots.length) {
-    throw new Error('No project roots configured. Run: my-tui roots add <path>');
+  if (!config.projects.length) {
+    throw new Error('No projects configured. Run: my-tui projects add <path>');
   }
 
-  const {projects, warnings, readableRootCount} = await discoverProjects(config);
+  const {projects, warnings, readableProjectCount} = await discoverProjects(config);
   for (const warning of warnings) {
     context.stderr.write(`Warning: ${warning}\n`);
   }
 
-  if (readableRootCount === 0) {
-    throw new Error('No configured project roots are readable.');
+  if (readableProjectCount === 0) {
+    throw new Error('No configured projects are readable.');
   }
 
   return runSelector(projects, {
@@ -132,9 +172,9 @@ function helpText(): string {
   return `my-tui ${VERSION}
 
 Usage:
-  my-tui roots add <path> [--label <label>]
-  my-tui roots remove <path>
-  my-tui roots list
+  my-tui projects add [path] [--label <label>]
+  my-tui projects remove <path>
+  my-tui projects list
   my-tui select
   my-tui init zsh
   my-tui --help
