@@ -2,3 +2,9 @@ node_modules/
 dist/
 .DS_Store
 *.log
+.env
+.env.*
+.npmrc
+/config.json
+/recent.json
+/.config/my-tui/
