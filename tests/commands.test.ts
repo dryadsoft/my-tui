@@ -18,6 +18,13 @@ afterEach(async () => {
   );
 });
 
+it.each(['bash', 'zsh'])('initializes pj for %s', async shell => {
+  const context = createContext(await makeTemporaryDirectory());
+  expect(await runCli(['init', shell], context.value)).toBe(0);
+  expect(context.stdout.content).toContain('pj() {');
+  expect(context.stderr.content).toBe('');
+});
+
 describe('project commands', () => {
   it('opens the multi-select manager when add has no path and writes one batch result', async () => {
     const directory = await makeTemporaryDirectory();

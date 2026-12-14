@@ -1,4 +1,4 @@
-export function renderZshInit(): string {
+export function renderShellInit(): string {
   return `pj() {
   case "\${1-}" in
     add|list|remove)

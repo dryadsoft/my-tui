@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {afterEach, describe, expect, it} from 'vitest';
-import {renderZshInit} from '../src/shell.js';
+import {renderShellInit} from '../src/shell.js';
 
 const temporaryDirectories: string[] = [];
 
@@ -15,7 +15,21 @@ afterEach(async () => {
   );
 });
 
-describe('zsh integration', () => {
+const shells = ['bash', 'zsh'].filter(shell => spawnSync(shell, ['-c', 'exit 0']).status === 0);
+
+describe.each(shells)('%s integration', shell => {
+  function runShell(cwd: string, bin: string, target: string, script: string) {
+    const flags = shell === 'zsh' ? ['-dfc'] : ['--noprofile', '--norc', '-c'];
+    return spawnSync(shell, [...flags, script], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        TARGET_PROJECT: target,
+      },
+    });
+  }
+
   it('changes the current shell directory, including spaces and Korean text', async () => {
     const directory = await makeTemporaryDirectory();
     const target = path.join(directory, '한글 project');
@@ -28,7 +42,7 @@ describe('zsh integration', () => {
 printf '%s\\n' "$TARGET_PROJECT"
 `);
 
-    const result = runZsh(directory, bin, target, `${renderZshInit()}\npj\nprint -r -- "$PWD"`);
+    const result = runShell(directory, bin, target, `${renderShellInit()}\npj\nprintf '%s\\n' "$PWD"`);
 
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
@@ -52,7 +66,7 @@ else
 fi
 `);
 
-    const result = runZsh(directory, bin, target, `${renderZshInit()}\npj "${query}"`);
+    const result = runShell(directory, bin, target, `${renderShellInit()}\npj "${query}"`);
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(`${target}\n${target}\n`);
   });
@@ -68,7 +82,7 @@ else
   echo unexpected-visit
 fi
 `);
-    const result = runZsh(directory, bin, path.join(directory, 'missing'), `${renderZshInit()}\npj`);
+    const result = runShell(directory, bin, path.join(directory, 'missing'), `${renderShellInit()}\npj`);
     expect(result.status).not.toBe(0);
     expect(result.stdout).toBe('');
   });
@@ -79,19 +93,19 @@ fi
     await mkdir(bin);
     await installFakeCli(bin, '#!/bin/sh\nexit "${FAKE_STATUS:-0}"\n');
 
-    const cancel = runZsh(
+    const cancel = runShell(
       directory,
       bin,
       directory,
-      `${renderZshInit()}\npj\nprint -r -- "$PWD:$?"`,
+      `${renderShellInit()}\npj\nprintf '%s\\n' "$PWD:$?"`,
     );
     expect(cancel.stdout.trim()).toBe(`${await realpath(directory)}:0`);
 
-    const interrupted = runZsh(
+    const interrupted = runShell(
       directory,
       bin,
       directory,
-      `${renderZshInit()}\nFAKE_STATUS=130 pj\nprint -r -- $?`,
+      `${renderShellInit()}\nFAKE_STATUS=130 pj\nprintf '%s\\n' $?`,
     );
     expect(interrupted.stdout.trim()).toBe('130');
   });
@@ -113,11 +127,11 @@ printf '%s\\n' 'project command stderr' >&2
 exit "$FAKE_STATUS"
 `);
 
-    const result = runZsh(
+    const result = runShell(
       directory,
       bin,
       target,
-      `${renderZshInit()}\nFAKE_STATUS=${status} pj ${command}\nprint -r -- "$PWD:$?"`,
+      `${renderShellInit()}\nFAKE_STATUS=${status} pj ${command}\nprintf '%s\\n' "$PWD:$?"`,
     );
 
     expect(result.status).toBe(0);
@@ -135,22 +149,6 @@ async function installFakeCli(bin: string, script: string): Promise<void> {
   const executable = path.join(bin, 'my-tui');
   await writeFile(executable, script, 'utf8');
   await chmod(executable, 0o755);
-}
-
-function runZsh(
-  cwd: string,
-  bin: string,
-  target: string,
-  script: string,
-): {status: number | null; stdout: string; stderr: string} {
-  return spawnSync('/bin/zsh', ['-dfc', script], {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      PATH: `${bin}:${process.env.PATH ?? ''}`,
-      TARGET_PROJECT: target,
-    },
-  });
 }
 
 async function makeTemporaryDirectory(): Promise<string> {

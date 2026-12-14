@@ -23,11 +23,11 @@ afterEach(async () => {
 
 describe('config', () => {
   it('uses XDG_CONFIG_HOME when configured', () => {
-    expect(getConfigPath({XDG_CONFIG_HOME: '/tmp/custom'}, '/Users/test')).toBe(
+    expect(getConfigPath({XDG_CONFIG_HOME: '/tmp/custom'}, '/example/home')).toBe(
       '/tmp/custom/my-tui/config.json',
     );
-    expect(getConfigPath({}, '/Users/test')).toBe(
-      '/Users/test/.config/my-tui/config.json',
+    expect(getConfigPath({}, '/example/home')).toBe(
+      '/example/home/.config/my-tui/config.json',
     );
   });
 

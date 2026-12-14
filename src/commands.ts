@@ -5,7 +5,7 @@ import {discoverProjects} from './discovery.js';
 import type {runProjectManager} from './project-manager-runner.js';
 import {orderByRecent, previousProject, recordVisit} from './recent.js';
 import {filterProjects} from './search.js';
-import {renderZshInit} from './shell.js';
+import {renderShellInit} from './shell.js';
 
 const VERSION = '0.3.1';
 
@@ -57,11 +57,11 @@ export async function runCli(
       case 'select':
         return await runSelect(args, context);
       case 'init':
-        if (args.length === 1 && args[0] === 'zsh') {
-          context.stdout.write(`${renderZshInit()}\n`);
+        if (args.length === 1 && (args[0] === 'zsh' || args[0] === 'bash')) {
+          context.stdout.write(`${renderShellInit()}\n`);
           return 0;
         }
-        throw new Error('Usage: my-tui init zsh');
+        throw new Error('Usage: my-tui init <zsh|bash>');
       default:
         throw new Error(`Unknown command: ${command ?? ''}`);
     }
@@ -206,7 +206,7 @@ Usage:
   my-tui projects list
   my-tui select [query...]
   my-tui select -
-  my-tui init zsh
+  my-tui init <zsh|bash>
   my-tui --help
   my-tui --version
 `;
