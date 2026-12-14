@@ -8,6 +8,55 @@ const alpha = {name: 'Alpha', path: '/workspace/Alpha'};
 const beta = {name: 'Beta', path: '/workspace/Beta'};
 
 describe('ProjectManager', () => {
+  it('shows only the highlighted item path below the names in both views', async () => {
+    const directory = {
+      name: '한글 폴더',
+      path: `${workspace}/${'long-parent/'.repeat(12)}한글 폴더`,
+    };
+    const instance = renderManager({
+      initialDirectories: [directory, beta],
+      initialProjects: [{path: directory.path, label: '등록된 프로젝트'}],
+    });
+
+    expect(instance.lastFrame()).toMatch(/^› \[x\] 한글 폴더$/mu);
+    expect(instance.lastFrame()).toMatch(/^  \[ \] Beta$/mu);
+    expect(instance.lastFrame()).toMatch(/\nPath: ….*\/한글 폴더\nSpace Toggle/u);
+    expect(instance.lastFrame()).not.toContain(beta.path);
+
+    instance.stdin.write('\u001B[B');
+    await renderTick();
+    expect(instance.lastFrame()).toContain(`\nPath: ${beta.path}\nSpace Toggle`);
+    expect(instance.lastFrame()).not.toContain('long-parent');
+
+    instance.stdin.write('\t');
+    await renderTick();
+
+    expect(instance.lastFrame()).toMatch(/^› \[x\] 등록된 프로젝트$/mu);
+    expect(instance.lastFrame()).toMatch(/\nPath: ….*\/한글 폴더\nSpace Toggle/u);
+  });
+
+  it('clears the path when no folder matches or the next folder is loading', async () => {
+    const instance = renderManager({loadDirectories: () => new Promise(() => {})});
+
+    instance.stdin.write('zzz');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('No folders found.');
+    expect(instance.lastFrame()).not.toContain('Path:');
+
+    instance.stdin.write('\t');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('No projects selected.');
+    expect(instance.lastFrame()).not.toContain('Path:');
+
+    instance.stdin.write('\t');
+    await renderTick();
+    instance.stdin.write('\r');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('Loading…');
+    expect(instance.lastFrame()).not.toContain('Path:');
+    instance.unmount();
+  });
+
   it('selects multiple folders and saves them together', async () => {
     const onSave = vi.fn();
     const instance = renderManager({onSave});
@@ -69,12 +118,11 @@ describe('ProjectManager', () => {
     await renderTick();
     instance.stdin.write('\r');
     await renderTick();
-    expect(instance.lastFrame()).toContain(alpha.path);
-    expect(instance.lastFrame()).toContain('Nested');
+    expect(instance.lastFrame()).toContain(`Path: ${alpha.path}/Nested`);
 
     instance.stdin.write('\u001B[D');
     await renderTick();
-    expect(instance.lastFrame()).toContain(workspace);
+    expect(instance.lastFrame()).toContain(`Path: ${alpha.path}`);
     expect(instance.lastFrame()).toContain('[x] Alpha');
   });
 
@@ -109,11 +157,12 @@ describe('ProjectManager', () => {
     instance.stdin.write('\r');
     await renderTick();
     expect(instance.lastFrame()).toContain('Permission denied');
-    expect(instance.lastFrame()).toContain(workspace);
+    expect(instance.lastFrame()).toContain(`Path: ${alpha.path}`);
   });
 });
 
 function renderManager(overrides: Partial<{
+  initialDirectories: BrowseDirectory[];
   initialProjects: ProjectEntry[];
   loadDirectories: (directoryPath: string) => Promise<BrowseDirectory[]>;
   onSave: (projects: ProjectEntry[]) => void;
@@ -123,7 +172,7 @@ function renderManager(overrides: Partial<{
   return render(
     <ProjectManager
       initialPath={workspace}
-      initialDirectories={[alpha, beta]}
+      initialDirectories={overrides.initialDirectories ?? [alpha, beta]}
       initialProjects={overrides.initialProjects ?? []}
       loadDirectories={overrides.loadDirectories ?? (async () => [])}
       onSave={overrides.onSave ?? vi.fn()}

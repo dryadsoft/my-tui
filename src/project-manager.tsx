@@ -35,7 +35,6 @@ export function ProjectManager({
   const {stdout} = useStdout();
   const [view, setView] = useState<ManagerView>('browse');
   const viewRef = useRef<ManagerView>('browse');
-  const [currentPath, setCurrentPath] = useState(initialPath);
   const currentPathRef = useRef(initialPath);
   const [directories, setDirectories] = useState(initialDirectories);
   const directoriesRef = useRef(initialDirectories);
@@ -65,6 +64,7 @@ export function ProjectManager({
   const safeSelectedIndex = filteredItems.length
     ? Math.min(selectedIndex, filteredItems.length - 1)
     : 0;
+  const highlightedItem = loading ? undefined : filteredItems[safeSelectedIndex];
   const visibleCount = Math.max(1, (stdout.rows ?? 24) - 7);
   const startIndex = Math.min(
     Math.max(0, safeSelectedIndex - visibleCount + 1),
@@ -108,7 +108,6 @@ export function ProjectManager({
       currentPathRef.current = targetPath;
       directoriesRef.current = nextDirectories;
       viewRef.current = 'browse';
-      setCurrentPath(targetPath);
       setDirectories(nextDirectories);
       setView('browse');
       resetSearchAndCursor(nextIndex);
@@ -274,9 +273,11 @@ export function ProjectManager({
         Register Projects · {view === 'browse' ? 'Browse' : 'Selected'}
         <Text dimColor> ({selectedProjectsRef.current.size} selected)</Text>
       </Text>
-      <Text wrap="truncate-end">
-        {view === 'browse' ? 'Path' : 'Review'}: <Text color="cyan">{view === 'browse' ? currentPath : 'All selected projects'}</Text>
-      </Text>
+      {view === 'selected' ? (
+        <Text wrap="truncate-end">
+          Review: <Text color="cyan">All selected projects</Text>
+        </Text>
+      ) : null}
       <Text>
         Search: <Text color="cyan">{query || 'Type to filter'}</Text>
       </Text>
@@ -287,17 +288,27 @@ export function ProjectManager({
           const highlighted = index === safeSelectedIndex;
           const checked = selectedProjectsRef.current.has(item.path);
           return (
-            <Box key={item.path} height={1} overflow="hidden">
-              <Text {...(highlighted ? {color: 'cyan' as const} : {})} bold={highlighted}>
-                {highlighted ? '›' : ' '} {checked ? '[x]' : '[ ]'} {sanitize(item.name)}
-              </Text>
-              <Text dimColor wrap="truncate-end"> {sanitize(item.path)}</Text>
-            </Box>
+            <Text
+              key={item.path}
+              wrap="truncate-end"
+              {...(highlighted ? {color: 'cyan' as const} : {})}
+              bold={highlighted}
+            >
+              {highlighted ? '›' : ' '} {checked ? '[x]' : '[ ]'} {sanitize(item.name)}
+            </Text>
           );
         })
       ) : (
         <Text color="yellow">{view === 'browse' ? 'No folders found.' : 'No projects selected.'}</Text>
       )}
+      {highlightedItem ? (
+        <Box height={1} overflow="hidden">
+          <Box flexShrink={0} marginRight={1}>
+            <Text dimColor>Path:</Text>
+          </Box>
+          <Text dimColor wrap="truncate-start">{sanitize(highlightedItem.path)}</Text>
+        </Box>
+      ) : null}
       {confirmRemoval ? (
         <Text color="yellow" bold>Remove {removalCount} project(s)? Press y to save, n to return.</Text>
       ) : (
