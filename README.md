@@ -25,7 +25,7 @@ https://github.com/dryadsoft/my-tui/blob/main/README.md
 
 지금 쓰는 설치 경로와 셸을 확인하고, 실행 명령이 my-tui인 이전 설치라면 pj로 전환해 줘.
 프로젝트 목록과 방문 기록을 보존하고, 새 대화형 셸에서 실제 폴더 이동까지 확인해 줘.
-업데이트 전후 커밋 해시와 확인 결과를 알려 줘.
+업데이트 전후의 CLI 버전과 커밋 해시, 확인 결과를 알려 줘.
 ```
 
 <details>
@@ -41,9 +41,9 @@ https://github.com/dryadsoft/my-tui/blob/main/README.md
 <details>
 <summary>AI 업데이트 절차</summary>
 
-1. 사용자가 실제로 쓰는 Bash 또는 zsh에서 `type -a pj`와 `type -a my-tui`로 명령을 확인합니다. `npm root --global` 아래의 `my-tui` 링크와 실제 실행 파일을 따라가 활성 체크아웃을 찾습니다. 업데이트 전 커밋을 `git rev-parse --short HEAD`로 기록하고 체크아웃의 `package.json`에서 `bin` 키가 `my-tui`인지 `pj`인지 확인합니다. 두 설치의 버전 문자열은 같을 수 있습니다.
+1. 사용자가 실제로 쓰는 Bash 또는 zsh에서 `type -a pj`와 `type -a my-tui`로 명령을 확인합니다. `npm root --global` 아래의 `my-tui` 링크와 실제 실행 파일을 따라가 활성 체크아웃을 찾습니다. 업데이트 전 커밋을 `git rev-parse --short HEAD`로 기록하고 체크아웃의 `package.json`에서 `bin` 키가 `my-tui`인지 `pj`인지 확인합니다. 확인한 실행 파일에 `--version`을 붙여 업데이트 전 버전을 기록합니다. 이전 버전에서는 두 실행 파일이 모두 `0.3.1`을 표시할 수 있습니다.
 2. 아래 직접 업데이트 절차에서 해당하는 경로를 따릅니다. 변경 사항이나 로컬 커밋이 있거나 링크가 다른 설치를 가리키면 보존하고 상황을 알립니다. `origin` 확인과 가져오기가 끝난 뒤, 이전 `my-tui` 링크가 확인된 경우에만 업데이트 전에 해제합니다.
-3. 셸 설정에 현재 초기화 줄을 한 번만 남기고, 별도의 `pj` 함수나 별칭은 보존합니다. 새 대화형 셸에서 `type pj`, `pj --help`, `pj list`를 확인하고 AI 설치 절차의 임시 프로젝트 검증을 실행합니다. 업데이트 전후 커밋 해시와 확인 결과를 보고합니다.
+3. 셸 설정에 현재 초기화 줄을 한 번만 남기고, 별도의 `pj` 함수나 별칭은 보존합니다. 새 대화형 셸에서 `type pj`, `pj --version`, `pj --help`, `pj list`를 확인하고 AI 설치 절차의 임시 프로젝트 검증을 실행합니다. 업데이트한 저장소의 `node dist/cli.js --version`과 `pj --version`이 일치하는지 확인하고 업데이트 전후 버전과 커밋 해시를 보고합니다.
 
 </details>
 
@@ -108,7 +108,9 @@ npm ci && npm run build && npm link
 
 ### 업데이트 확인
 
-업데이트를 마치면 새 터미널에서 `pj --help`와 `pj list`를 실행합니다. 이미 열어 둔 터미널에서도 직접 설치 표의 `eval` 명령으로 셸 함수를 다시 불러올 수 있습니다.
+업데이트를 마치면 새 터미널에서 `pj --version`과 `pj list`를 실행합니다. 이미 열어 둔 터미널에서도 직접 설치 표의 `eval` 명령으로 셸 함수를 다시 불러올 수 있습니다.
+
+`pj --version`은 마지막으로 빌드한 버전을 표시합니다. 예를 들어 `0.4.0+src.12ab34cd56ef`에서 `0.4.0`은 패키지 버전이고 뒤의 12자리는 빌드에 사용한 소스와 설정의 해시입니다. 소스를 수정하거나 내려받은 뒤 `npm run build`를 실행하면 새 값이 반영됩니다. README만 수정하거나 같은 소스를 다시 빌드하면 값이 유지됩니다.
 
 ## 빠른 시작
 
@@ -120,6 +122,7 @@ npm ci && npm run build && npm link
 | 명령 | 동작 |
 | --- | --- |
 | `pj --help` | 사용법 표시 |
+| `pj --version`, `pj -v` | 설치된 CLI의 패키지 버전과 소스 해시 표시 |
 | `pj` | 최근에 방문한 프로젝트가 위에 표시되는 선택기 열기 |
 | `pj sub` | 이름이나 경로에 `sub`가 들어간 프로젝트 검색 |
 | `pj swp` | `SampleWebProject`처럼 이름에 `s`, `w`, `p`가 순서대로 들어간 프로젝트 검색 |
