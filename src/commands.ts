@@ -8,7 +8,6 @@ import {orderByRecent, previousProject, recordVisit} from './recent.js';
 import {filterProjects} from './search.js';
 import {renderShellInit} from './shell.js';
 
-const VERSION = '0.3.1';
 const PJ_EMPTY_PROJECTS_HINT = 'No projects registered. Run: pj add';
 
 export interface CliContext {
@@ -31,11 +30,13 @@ export async function runCli(
 ): Promise<number> {
   try {
     if (argv[0] === '--help' || argv[0] === '-h') {
-      context.stdout.write(helpText());
+      const {readVersion} = await import('./version.js');
+      context.stdout.write(helpText(await readVersion()));
       return 0;
     }
     if (argv[0] === '--version' || argv[0] === '-v') {
-      context.stdout.write(`${VERSION}\n`);
+      const {readVersion} = await import('./version.js');
+      context.stdout.write(`${await readVersion()}\n`);
       return 0;
     }
 
@@ -226,8 +227,8 @@ async function runSelect(args: string[], context: CliContext): Promise<number> {
   }, initialQuery);
 }
 
-function helpText(): string {
-  return `pj ${VERSION}
+function helpText(version: string): string {
+  return `pj ${version}
 
 Usage:
   pj scan [path]

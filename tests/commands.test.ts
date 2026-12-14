@@ -28,6 +28,7 @@ it.each(['bash', 'zsh'])('initializes pj for %s', async shell => {
 it.each(['--help', '-h'])('shows pj usage with %s', async option => {
   const context = createContext(await makeTemporaryDirectory());
   expect(await runCli([option], context.value)).toBe(0);
+  expect(context.stdout.content).toMatch(/^pj \d+\.\d+\.\d+\+src\.[\da-f]{12}\n/u);
   expect(context.stdout.content).toContain('pj add [path] [--label <label>]');
   expect(context.stdout.content).toContain('pj remove <path>');
   expect(context.stdout.content).toContain('pj [query...]');
@@ -38,7 +39,7 @@ it.each(['--help', '-h'])('shows pj usage with %s', async option => {
 it.each(['--version', '-v'])('prints the version with %s', async option => {
   const context = createContext(await makeTemporaryDirectory());
   expect(await runCli([option], context.value)).toBe(0);
-  expect(context.stdout.content).toMatch(/^\d+\.\d+\.\d+\n$/u);
+  expect(context.stdout.content).toMatch(/^\d+\.\d+\.\d+\+src\.[\da-f]{12}\n$/u);
   expect(context.stderr.content).toBe('');
 });
 

@@ -1,6 +1,6 @@
 {
   "name": "my-tui",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "description": "Choose a project in a terminal and move the current Bash or zsh session to it.",
   "type": "module",
@@ -11,7 +11,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/write-build-version.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build"
