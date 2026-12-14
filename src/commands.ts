@@ -1,7 +1,8 @@
 import {parseArgs} from 'node:util';
 import {diffProjectSelections} from './browser.js';
-import {addProject, getConfigPath, readConfig, removeProject, writeConfig} from './config.js';
+import {addProject, getConfigPath, normalizeExistingDirectory, readConfig, removeProject, writeConfig} from './config.js';
 import {discoverProjects} from './discovery.js';
+import type {AppConfig, BrowseDirectory} from './types.js';
 import type {runProjectManager} from './project-manager-runner.js';
 import {orderByRecent, previousProject, recordVisit} from './recent.js';
 import {filterProjects} from './search.js';
@@ -48,6 +49,7 @@ export async function runCli(
         await recordVisit(target, getConfigPath(context.env, context.home));
         return 0;
       }
+      case 'scan':
       case 'add':
       case 'remove':
       case 'list':
@@ -77,6 +79,26 @@ async function runProjects(
   const config = await readConfig(configPath);
 
   switch (action) {
+    case 'scan': {
+      if (actionArgs.length > 1) {
+        throw new Error('Usage: pj scan [path]');
+      }
+      const root = await normalizeExistingDirectory(actionArgs[0] ?? '.', context);
+      if (!context.stdin.isTTY || !context.stderr.isTTY) {
+        throw new Error('Project registration requires an interactive TTY.');
+      }
+      const {scanProjects} = await import('./scan.js');
+      context.stderr.write('Scanning for projects… Ctrl+C to cancel\n');
+      const {projects, skipped} = await scanProjects(root);
+      if (skipped) {
+        context.stderr.write(`Warning: Skipped ${skipped} unreadable folder(s).\n`);
+      }
+      if (!projects.length) {
+        context.stderr.write('No projects found. Try another folder or use pj add.\n');
+        return 0;
+      }
+      return runRegistration(config, configPath, context, dependencies, projects);
+    }
     case 'add': {
       const parsed = parseArgs({
         args: actionArgs,
@@ -88,22 +110,7 @@ async function runProjects(
         if (parsed.values.label) {
           throw new Error('`--label` requires a project path.');
         }
-        const runManager = dependencies?.runProjectManager
-          ?? (await import('./project-manager-runner.js')).runProjectManager;
-        const result = await runManager(config, context.cwd, {
-          stdin: context.stdin,
-          stdout: context.stdout,
-          stderr: context.stderr,
-        });
-        if (result.exitCode !== 0 || !result.saved) {
-          return result.exitCode;
-        }
-        const diff = diffProjectSelections(result.initialProjects, result.projects);
-        await writeConfig(configPath, {version: 2, projects: result.projects});
-        context.stdout.write(
-          `Added ${diff.added}, removed ${diff.removed}, total ${result.projects.length}.\n`,
-        );
-        return 0;
+        return runRegistration(config, configPath, context, dependencies);
       }
       if (parsed.positionals.length !== 1) {
         throw new Error('Usage: pj add [path] [--label <label>]');
@@ -146,8 +153,33 @@ async function runProjects(
       }
       return 0;
     default:
-      throw new Error('Usage: pj add|remove|list');
+      throw new Error('Usage: pj add|scan|remove|list');
   }
+}
+
+async function runRegistration(
+  config: AppConfig,
+  configPath: string,
+  context: CliContext,
+  dependencies?: CliDependencies,
+  scanResults?: BrowseDirectory[],
+): Promise<number> {
+  const runManager = dependencies?.runProjectManager
+    ?? (await import('./project-manager-runner.js')).runProjectManager;
+  const result = await runManager(config, context.cwd, {
+    stdin: context.stdin,
+    stdout: context.stdout,
+    stderr: context.stderr,
+  }, scanResults ? {scanResults} : {});
+  if (result.exitCode !== 0 || !result.saved) {
+    return result.exitCode;
+  }
+  const diff = diffProjectSelections(result.initialProjects, result.projects);
+  await writeConfig(configPath, {version: 2, projects: result.projects});
+  context.stdout.write(
+    `Added ${diff.added}, removed ${diff.removed}, total ${result.projects.length}.\n`,
+  );
+  return 0;
 }
 
 async function runSelect(args: string[], context: CliContext): Promise<number> {
@@ -198,6 +230,7 @@ function helpText(): string {
   return `pj ${VERSION}
 
 Usage:
+  pj scan [path]
   pj add [path] [--label <label>]
   pj remove <path>
   pj list

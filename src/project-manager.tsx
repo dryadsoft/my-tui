@@ -7,15 +7,11 @@ const CONTROL_CHARACTER_GLOBAL = /[\u0000-\u001f\u007f-\u009f]/gu;
 
 type ManagerView = 'browse' | 'selected';
 
-interface ManagerItem {
-  name: string;
-  path: string;
-}
-
 export interface ProjectManagerProps {
   initialPath: string;
   initialDirectories: BrowseDirectory[];
   initialProjects: ProjectEntry[];
+  scan?: boolean;
   loadDirectories: (directoryPath: string) => Promise<BrowseDirectory[]>;
   onSave: (projects: ProjectEntry[]) => void;
   onCancel: () => void;
@@ -26,6 +22,7 @@ export function ProjectManager({
   initialPath,
   initialDirectories,
   initialProjects,
+  scan = false,
   loadDirectories,
   onSave,
   onCancel,
@@ -71,6 +68,9 @@ export function ProjectManager({
     Math.max(0, filteredItems.length - visibleCount),
   );
   const visibleItems = filteredItems.slice(startIndex, startIndex + visibleCount);
+  const selectedCount = scan
+    ? directories.filter(directory => selectedProjectsRef.current.has(directory.path)).length
+    : selectedProjectsRef.current.size;
   const removalCount = countRemovals(
     initialProjectPathsRef.current,
     selectedProjectsRef.current,
@@ -128,8 +128,8 @@ export function ProjectManager({
     exit();
   };
 
-  const activateItem = (item: ManagerItem | undefined) => {
-    if (!item) {
+  const activateItem = (item: BrowseDirectory | undefined) => {
+    if (scan || !item) {
       return;
     }
     if (viewRef.current === 'browse') {
@@ -137,6 +137,22 @@ export function ProjectManager({
       return;
     }
     void navigate(path.dirname(item.path), item.path);
+  };
+
+  const setItemsChecked = (items: BrowseDirectory[], checked: boolean) => {
+    const nextSelected = new Map(selectedProjectsRef.current);
+    for (const item of items) {
+      if (checked) {
+        nextSelected.set(
+          item.path,
+          knownProjectsRef.current.get(item.path) ?? {path: item.path, label: item.name},
+        );
+      } else {
+        nextSelected.delete(item.path);
+      }
+    }
+    selectedProjectsRef.current = nextSelected;
+    setSelectionRevision(revision => revision + 1);
   };
 
   useInput((input, key) => {
@@ -175,7 +191,11 @@ export function ProjectManager({
     if (loadingRef.current) {
       return;
     }
-    if (key.tab) {
+    if (key.ctrl && (input === 'a' || input === 'd')) {
+      setItemsChecked(currentItems(queryRef.current), input === 'a');
+      return;
+    }
+    if (key.tab && !scan) {
       const nextView: ManagerView = viewRef.current === 'browse' ? 'selected' : 'browse';
       viewRef.current = nextView;
       setView(nextView);
@@ -183,7 +203,7 @@ export function ProjectManager({
       resetSearchAndCursor();
       return;
     }
-    if (key.leftArrow && viewRef.current === 'browse') {
+    if (key.leftArrow && !scan && viewRef.current === 'browse') {
       const parentPath = path.dirname(currentPathRef.current);
       if (parentPath !== currentPathRef.current) {
         void navigate(parentPath, currentPathRef.current);
@@ -227,17 +247,7 @@ export function ProjectManager({
       if (!item) {
         return;
       }
-      const nextSelected = new Map(selectedProjectsRef.current);
-      if (nextSelected.has(item.path)) {
-        nextSelected.delete(item.path);
-      } else {
-        nextSelected.set(
-          item.path,
-          knownProjectsRef.current.get(item.path) ?? {path: item.path, label: item.name},
-        );
-      }
-      selectedProjectsRef.current = nextSelected;
-      setSelectionRevision(revision => revision + 1);
+      setItemsChecked([item], !selectedProjectsRef.current.has(item.path));
       return;
     }
     if (key.backspace || key.delete) {
@@ -258,7 +268,7 @@ export function ProjectManager({
     }
   });
 
-  function currentItems(currentQuery: string): ManagerItem[] {
+  function currentItems(currentQuery: string): BrowseDirectory[] {
     return managerItems(
       viewRef.current,
       directoriesRef.current,
@@ -270,8 +280,8 @@ export function ProjectManager({
   return (
     <Box flexDirection="column">
       <Text bold>
-        Register Projects · {view === 'browse' ? 'Browse' : 'Selected'}
-        <Text dimColor> ({selectedProjectsRef.current.size} selected)</Text>
+        {scan ? 'Discover Projects' : `Register Projects · ${view === 'browse' ? 'Browse' : 'Selected'}`}
+        <Text dimColor> ({scan ? `${directories.length} results, ` : ''}{selectedCount} selected)</Text>
       </Text>
       {view === 'selected' ? (
         <Text wrap="truncate-end">
@@ -280,6 +290,7 @@ export function ProjectManager({
       ) : null}
       <Text>
         Search: <Text color="cyan">{query || 'Type to filter'}</Text>
+        {query ? <Text dimColor> ({filteredItems.length} {filteredItems.length === 1 ? 'match' : 'matches'})</Text> : null}
       </Text>
       {error ? <Text color="red">{sanitize(error)}</Text> : null}
       {loading ? <Text color="yellow">Loading…</Text> : visibleItems.length ? (
@@ -295,11 +306,14 @@ export function ProjectManager({
               bold={highlighted}
             >
               {highlighted ? '›' : ' '} {checked ? '[x]' : '[ ]'} {sanitize(item.name)}
+              {scan && item.kind ? <Text dimColor> · {sanitize(item.kind)}</Text> : null}
             </Text>
           );
         })
       ) : (
-        <Text color="yellow">{view === 'browse' ? 'No folders found.' : 'No projects selected.'}</Text>
+        <Text color="yellow">
+          {scan ? 'No matching projects.' : view === 'browse' ? 'No folders found.' : 'No projects selected.'}
+        </Text>
       )}
       {highlightedItem ? (
         <Box height={1} overflow="hidden">
@@ -313,7 +327,9 @@ export function ProjectManager({
         <Text color="yellow" bold>Remove {removalCount} project(s)? Press y to save, n to return.</Text>
       ) : (
         <Text dimColor>
-          Space Toggle · Enter Open · Left Parent · Tab Review · Ctrl+S Save · Esc Cancel
+          Space Toggle · Ctrl+A All · Ctrl+D Clear
+          {scan ? '' : ' · Enter Open · Left Parent · Tab Review'}
+          {' · Ctrl+S Save · Esc Cancel'}
         </Text>
       )}
     </Box>
@@ -325,7 +341,7 @@ export function managerItems(
   directories: BrowseDirectory[],
   selectedProjects: Map<string, ProjectEntry>,
   query: string,
-): ManagerItem[] {
+): BrowseDirectory[] {
   const items = view === 'browse'
     ? directories
     : [...selectedProjects.values()].map(project => ({

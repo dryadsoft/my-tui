@@ -31,6 +31,15 @@ describe('config', () => {
     );
   });
 
+  it('preserves the existing file when a bulk selection contains an invalid label', async () => {
+    const configPath = path.join(await makeTemporaryDirectory(), 'config.json');
+    await writeConfig(configPath, defaultConfig());
+    await expect(writeConfig(configPath, {
+      version: 2, projects: [{path: '/example', label: 'bad\tname'}],
+    })).rejects.toThrow('Invalid project');
+    expect(await readConfig(configPath)).toEqual(defaultConfig());
+  });
+
   it('returns an empty config when the file does not exist', async () => {
     const directory = await makeTemporaryDirectory();
     await expect(readConfig(path.join(directory, 'missing.json'))).resolves.toEqual(

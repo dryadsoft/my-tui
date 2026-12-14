@@ -21,6 +21,7 @@ export interface ProjectManagerResult {
 }
 
 export interface ProjectManagerDependencies {
+  scanResults?: BrowseDirectory[];
   loadDirectories?: (directoryPath: string) => Promise<BrowseDirectory[]>;
 }
 
@@ -36,13 +37,14 @@ export async function runProjectManager(
 
   const loadDirectories = dependencies.loadDirectories ?? listDirectories;
   const initialProjects = await normalizeProjectEntries(config.projects);
-  const initialPath = await resolveInitialBrowsePath(initialProjects, cwd);
-  const initialDirectories = await loadDirectories(initialPath);
+  const initialPath = dependencies.scanResults ? cwd : await resolveInitialBrowsePath(initialProjects, cwd);
+  const initialDirectories = dependencies.scanResults ?? await loadDirectories(initialPath);
   let exitCode = 0;
   let savedProjects: ProjectEntry[] | undefined;
 
   const instance = render(
     <ProjectManager
+      scan={dependencies.scanResults !== undefined}
       initialPath={initialPath}
       initialDirectories={initialDirectories}
       initialProjects={initialProjects}

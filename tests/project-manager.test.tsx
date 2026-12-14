@@ -76,6 +76,93 @@ describe('ProjectManager', () => {
     ]);
   });
 
+  it.each([false, true])('bulk-selects all matches, including offscreen items (scan: %s)', async scan => {
+    const matches = Array.from({length: 20}, (_, index) => ({
+      name: `Match ${index}`,
+      path: `${workspace}/Match ${index}`,
+    }));
+    const first = matches[0]!;
+    const custom = {path: first.path, label: 'Custom Match'};
+    const outside = {path: '/elsewhere/Registered', label: 'Registered'};
+    const onSave = vi.fn();
+    const instance = renderManager({
+      scan,
+      initialDirectories: [...matches, beta],
+      initialProjects: [custom, outside],
+      onSave,
+    });
+
+    expect(instance.lastFrame()).not.toContain('Match 19');
+    instance.stdin.write('match');
+    await renderTick();
+    instance.stdin.write('\u0004');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('[ ] Match 0');
+    instance.stdin.write('\u0001');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('[x] Match 0');
+    instance.stdin.write('\u0013');
+    await renderTick();
+
+    expect(onSave).toHaveBeenCalledWith([
+      outside,
+      custom,
+      ...matches.slice(1).map(directory => ({path: directory.path, label: directory.name})),
+    ]);
+  });
+
+  it('confirms filtered bulk deselection and retains nonmatching registrations', async () => {
+    const keep = {path: beta.path, label: 'Custom Beta'};
+    const outside = {path: '/elsewhere/Registered', label: 'Registered'};
+    const onSave = vi.fn();
+    const instance = renderManager({
+      scan: true,
+      initialProjects: [{path: alpha.path, label: 'Custom Alpha'}, keep, outside],
+      onSave,
+    });
+
+    expect(instance.lastFrame()).toContain('Discover Projects (2 results, 2 selected)');
+    instance.stdin.write('alpha');
+    await renderTick();
+    instance.stdin.write('\u0004');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('Discover Projects (2 results, 1 selected)');
+    expect(instance.lastFrame()).toContain('Search: alpha (1 match)');
+    instance.stdin.write('\u0013');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('Remove 1 project(s)?');
+    expect(onSave).not.toHaveBeenCalled();
+    instance.stdin.write('y');
+    await renderTick();
+
+    expect(onSave).toHaveBeenCalledWith([keep, outside]);
+  });
+
+  it('shows names and project kinds in a flat scan list and keeps the path in the footer', async () => {
+    const loadDirectories = vi.fn(async () => []);
+    const instance = renderManager({
+      scan: true,
+      initialDirectories: [{...alpha, kind: 'Expo'}, {...beta, kind: 'React Native'}],
+      loadDirectories,
+    });
+
+    expect(instance.lastFrame()).toContain('Discover Projects (2 results, 0 selected)');
+    expect(instance.lastFrame()).toContain('› [ ] Alpha · Expo');
+    expect(instance.lastFrame()).toContain('[ ] Beta · React Native');
+    expect(instance.lastFrame()).toContain(`\nPath: ${alpha.path}\nSpace Toggle`);
+    expect(instance.lastFrame()).not.toContain(beta.path);
+    expect(instance.lastFrame()).not.toContain('Tab Review');
+    for (const key of ['\r', '\u001B[D', '\t', ' ']) {
+      instance.stdin.write(key);
+      await renderTick();
+    }
+
+    expect(loadDirectories).not.toHaveBeenCalled();
+    expect(instance.lastFrame()).toContain('› [x] Alpha · Expo');
+    expect(instance.lastFrame()).not.toContain('All selected projects');
+    instance.unmount();
+  });
+
   it('requires confirmation when an existing project is removed', async () => {
     const onSave = vi.fn();
     const instance = renderManager({
@@ -164,6 +251,7 @@ describe('ProjectManager', () => {
 function renderManager(overrides: Partial<{
   initialDirectories: BrowseDirectory[];
   initialProjects: ProjectEntry[];
+  scan: boolean;
   loadDirectories: (directoryPath: string) => Promise<BrowseDirectory[]>;
   onSave: (projects: ProjectEntry[]) => void;
   onCancel: () => void;
@@ -174,6 +262,7 @@ function renderManager(overrides: Partial<{
       initialPath={workspace}
       initialDirectories={overrides.initialDirectories ?? [alpha, beta]}
       initialProjects={overrides.initialProjects ?? []}
+      scan={overrides.scan ?? false}
       loadDirectories={overrides.loadDirectories ?? (async () => [])}
       onSave={overrides.onSave ?? vi.fn()}
       onCancel={overrides.onCancel ?? vi.fn()}

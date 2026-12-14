@@ -14,6 +14,7 @@ export interface Project {
 }
 
 export interface BrowseDirectory {
+  kind?: string;
   name: string;
   path: string;
 }

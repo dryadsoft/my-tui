@@ -63,6 +63,7 @@ export async function writeConfig(
   configPath: string,
   config: AppConfig,
 ): Promise<void> {
+  validateConfig(config, configPath);
   const directory = path.dirname(configPath);
   await mkdir(directory, {recursive: true});
 
@@ -139,7 +140,7 @@ export async function removeProject(
   };
 }
 
-async function normalizeExistingDirectory(
+export async function normalizeExistingDirectory(
   inputPath: string,
   context: PathContext,
 ): Promise<string> {

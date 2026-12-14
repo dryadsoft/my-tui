@@ -1,7 +1,7 @@
 export function renderShellInit(): string {
   return `pj() {
   case "\${1-}" in
-    add|list|remove|init|--help|-h|--version|-v)
+    add|scan|list|remove|init|--help|-h|--version|-v)
       command pj "$@"
       return $?
       ;;

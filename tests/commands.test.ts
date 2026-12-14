@@ -133,6 +133,7 @@ describe('project commands', () => {
   });
 
   it.each([
+    {args: ['scan', 'one', 'two'], usage: 'pj scan [path]'},
     {args: ['add', 'one', 'two'], usage: 'pj add [path] [--label <label>]'},
     {args: ['remove'], usage: 'pj remove <path>'},
     {args: ['list', 'extra'], usage: 'pj list'},
@@ -141,6 +142,74 @@ describe('project commands', () => {
     expect(await runCli(args, context.value)).toBe(1);
     expect(context.stdout.content).toBe('');
     expect(context.stderr.content).toContain(`Usage: ${usage}\n`);
+  });
+});
+
+describe('pj scan', () => {
+  function interactiveContext(directory: string) {
+    const context = createContext(directory);
+    context.value.stdin = {isTTY: true} as NodeJS.ReadStream;
+    context.value.stderr.isTTY = true;
+    return context;
+  }
+
+  it('scans the working directory and saves only after review', async () => {
+    const directory = await makeTemporaryDirectory();
+    const context = interactiveContext(directory);
+    const project = path.join(directory, 'nested', 'Example');
+    await mkdir(path.join(project, '.git'), {recursive: true});
+    const canonical = await realpath(project);
+    const config = path.join(directory, 'config', 'my-tui', 'config.json');
+    const status = await runCli(['scan'], context.value, {
+      runProjectManager: async (_, __, ___, options) => {
+        expect(options?.scanResults).toEqual([{name: 'Example', path: canonical, kind: 'Git'}]);
+        await expect(readFile(config)).rejects.toMatchObject({code: 'ENOENT'});
+        return {
+          exitCode: 0, saved: true, initialProjects: [],
+          projects: [{path: canonical, label: 'Example'}],
+        };
+      },
+    });
+    expect(status).toBe(0);
+    expect(context.stdout.content).toContain('Added 1, removed 0, total 1.');
+    expect(JSON.parse(await readFile(config, 'utf8')).projects).toEqual([
+      {path: canonical, label: 'Example'},
+    ]);
+  });
+
+  it('restricts discovery to the supplied path and leaves existing data alone on cancel', async () => {
+    const directory = await makeTemporaryDirectory();
+    const context = interactiveContext(directory);
+    await mkdir(path.join(directory, '.git'));
+    await mkdir(path.join(directory, 'my folder', '.git'), {recursive: true});
+    await runCli(['add', '.', '--label', 'Keep'], context.value);
+    const config = path.join(directory, 'config', 'my-tui', 'config.json');
+    const before = await readFile(config, 'utf8');
+    context.stdout.clear();
+    const status = await runCli(['scan', '~/my folder'], context.value, {
+      runProjectManager: async ({projects}, _, __, options) => {
+        expect(options?.scanResults?.map(item => item.name)).toEqual(['my folder']);
+        return {exitCode: 0, saved: false, initialProjects: projects, projects: []};
+      },
+    });
+    expect(status).toBe(0);
+    expect(context.stdout.content).toBe('');
+    expect(await readFile(config, 'utf8')).toBe(before);
+  });
+
+  it('handles empty, missing and noninteractive roots without writing a config', async () => {
+    const directory = await makeTemporaryDirectory();
+    const context = interactiveContext(directory);
+    expect(await runCli(['scan'], context.value)).toBe(0);
+    expect(context.stderr.content).toContain('No projects found');
+    expect(await runCli(['scan', 'missing'], context.value)).toBe(1);
+    expect(context.stderr.content).toContain('Directory does not exist');
+    context.value.stderr.isTTY = false;
+    expect(await runCli(['scan'], context.value)).toBe(1);
+    expect(context.stderr.content).toContain('interactive TTY');
+    expect(context.stdout.content).toBe('');
+    await expect(readFile(path.join(directory, 'config', 'my-tui', 'config.json')))
+      .rejects.toMatchObject({code: 'ENOENT'});
   });
 });
 

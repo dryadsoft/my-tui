@@ -111,6 +111,8 @@ fi
   });
 
   it.each([
+    ['scan', ['scan'], 0],
+    ['scan "한글 project"', ['scan', '한글 project'], 0],
     ['add', ['add'], 0],
     ['add "한글 project" --label "Project label"', ['add', '한글 project', '--label', 'Project label'], 0],
     ['list', ['list'], 0],
