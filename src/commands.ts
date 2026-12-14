@@ -2,8 +2,9 @@ import {parseArgs} from 'node:util';
 import {diffProjectSelections} from './browser.js';
 import {addProject, getConfigPath, readConfig, removeProject, writeConfig} from './config.js';
 import {discoverProjects} from './discovery.js';
-import {runProjectManager} from './project-manager-runner.js';
-import {runSelector} from './selector.js';
+import type {runProjectManager} from './project-manager-runner.js';
+import {orderByRecent, previousProject, recordVisit} from './recent.js';
+import {filterProjects} from './search.js';
 import {renderZshInit} from './shell.js';
 
 const VERSION = '0.3.1';
@@ -21,12 +22,10 @@ export interface CliDependencies {
   runProjectManager: typeof runProjectManager;
 }
 
-const defaultDependencies: CliDependencies = {runProjectManager};
-
 export async function runCli(
   argv: string[],
   context: CliContext,
-  dependencies: CliDependencies = defaultDependencies,
+  dependencies?: CliDependencies,
 ): Promise<number> {
   try {
     if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
@@ -40,6 +39,14 @@ export async function runCli(
 
     const [command, ...args] = argv;
     switch (command) {
+      case '_visit': {
+        const [target] = args;
+        if (!target || args.length !== 1) {
+          throw new Error('Expected one project path.');
+        }
+        await recordVisit(target, getConfigPath(context.env, context.home));
+        return 0;
+      }
       case 'projects':
         return await runProjects(args, context, dependencies);
       case 'roots':
@@ -48,7 +55,7 @@ export async function runCli(
         );
         return await runProjects(args, context, dependencies);
       case 'select':
-        return await runSelect(context);
+        return await runSelect(args, context);
       case 'init':
         if (args.length === 1 && args[0] === 'zsh') {
           context.stdout.write(`${renderZshInit()}\n`);
@@ -67,7 +74,7 @@ export async function runCli(
 async function runProjects(
   args: string[],
   context: CliContext,
-  dependencies: CliDependencies,
+  dependencies?: CliDependencies,
 ): Promise<number> {
   const [action, ...actionArgs] = args;
   const configPath = getConfigPath(context.env, context.home);
@@ -85,7 +92,9 @@ async function runProjects(
         if (parsed.values.label) {
           throw new Error('`--label` requires a project path.');
         }
-        const result = await dependencies.runProjectManager(config, context.cwd, {
+        const runManager = dependencies?.runProjectManager
+          ?? (await import('./project-manager-runner.js')).runProjectManager;
+        const result = await runManager(config, context.cwd, {
           stdin: context.stdin,
           stdout: context.stdout,
           stderr: context.stderr,
@@ -145,7 +154,7 @@ async function runProjects(
   }
 }
 
-async function runSelect(context: CliContext): Promise<number> {
+async function runSelect(args: string[], context: CliContext): Promise<number> {
   const configPath = getConfigPath(context.env, context.home);
   const config = await readConfig(configPath);
   if (!config.projects.length) {
@@ -161,11 +170,31 @@ async function runSelect(context: CliContext): Promise<number> {
     throw new Error('No configured projects are readable.');
   }
 
-  return runSelector(projects, {
+  if (args.length === 1 && args[0] === '-') {
+    const previous = await previousProject(projects, configPath, context.cwd);
+    if (!previous) {
+      throw new Error('No previous project is available.');
+    }
+    context.stdout.write(`${previous.path}\n`);
+    return 0;
+  }
+
+  const orderedProjects = await orderByRecent(projects, configPath);
+  const initialQuery = args.join(' ');
+  if (initialQuery.trim()) {
+    const matches = filterProjects(orderedProjects, initialQuery);
+    if (matches.length === 1) {
+      context.stdout.write(`${matches[0]!.path}\n`);
+      return 0;
+    }
+  }
+
+  const {runSelector} = await import('./selector.js');
+  return runSelector(orderedProjects, {
     stdin: context.stdin,
     stdout: context.stdout,
     stderr: context.stderr,
-  });
+  }, initialQuery);
 }
 
 function helpText(): string {
@@ -175,7 +204,8 @@ Usage:
   my-tui projects add [path] [--label <label>]
   my-tui projects remove <path>
   my-tui projects list
-  my-tui select
+  my-tui select [query...]
+  my-tui select -
   my-tui init zsh
   my-tui --help
   my-tui --version

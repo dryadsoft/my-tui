@@ -11,6 +11,7 @@ export interface SelectorStreams {
 export async function runSelector(
   projects: Project[],
   streams: SelectorStreams,
+  initialQuery = '',
 ): Promise<number> {
   if (!streams.stdin.isTTY || !streams.stderr.isTTY) {
     throw new Error('Project selection requires an interactive TTY.');
@@ -21,6 +22,7 @@ export async function runSelector(
   const instance = render(
     <ProjectSelector
       projects={projects}
+      initialQuery={initialQuery}
       onSelect={project => {
         selectedPath = project.path;
       }}

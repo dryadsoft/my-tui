@@ -118,6 +118,71 @@ describe('project commands', () => {
   });
 });
 
+describe('select command', () => {
+  it('emits only the unique initial match on stdout without a TTY', async () => {
+    const directory = await makeTemporaryDirectory();
+    const projectPath = path.join(directory, 'two-words');
+    await mkdir(projectPath);
+    const context = createContext(directory);
+    expect(await runCli(['projects', 'add', projectPath, '--label', 'Alpha Team'], context.value)).toBe(0);
+    context.stdout.clear();
+
+    expect(await runCli(['select', 'alpha', 'team'], context.value)).toBe(0);
+    expect(context.stdout.content).toBe(`${await realpath(projectPath)}\n`);
+    expect(context.stderr.content).toBe('');
+  });
+
+  it('requires an interactive selector for zero matches and for an ambiguous exact match', async () => {
+    const directory = await makeTemporaryDirectory();
+    const exact = path.join(directory, 'exact');
+    const prefix = path.join(directory, 'prefix');
+    await mkdir(exact);
+    await mkdir(prefix);
+    const context = createContext(directory);
+    expect(await runCli(['projects', 'add', exact, '--label', 'Alpha'], context.value)).toBe(0);
+    expect(await runCli(['projects', 'add', prefix, '--label', 'Alpha Team'], context.value)).toBe(0);
+
+    for (const query of ['unknown', 'Alpha', '  ']) {
+      context.stdout.clear();
+      context.stderr.clear();
+      expect(await runCli(['select', query], context.value)).toBe(1);
+      expect(context.stdout.content).toBe('');
+      expect(context.stderr.content).toContain('Project selection requires an interactive TTY.');
+    }
+  });
+
+  it('returns the previous visited project and keeps visit recording silent', async () => {
+    const directory = await makeTemporaryDirectory();
+    const context = createContext(directory);
+    const root = await realpath(directory);
+    for (const name of ['first', 'second']) {
+      const target = path.join(root, name);
+      await mkdir(target);
+      expect(await runCli(['projects', 'add', target], context.value)).toBe(0);
+      context.stdout.clear();
+      context.value.cwd = target;
+      expect(await runCli(['_visit', target], context.value)).toBe(0);
+      expect(context.stdout.content).toBe('');
+    }
+    expect(await runCli(['select', '-'], context.value)).toBe(0);
+    expect(context.stdout.content).toBe(`${path.join(root, 'first')}\n`);
+    expect(context.stderr.content).toBe('');
+  });
+
+  it('reports a missing previous project without opening a selector', async () => {
+    const directory = await makeTemporaryDirectory();
+    const projectPath = path.join(directory, 'first');
+    await mkdir(projectPath);
+    const context = createContext(directory);
+    expect(await runCli(['projects', 'add', projectPath], context.value)).toBe(0);
+    context.stdout.clear();
+
+    expect(await runCli(['select', '-'], context.value)).toBe(1);
+    expect(context.stdout.content).toBe('');
+    expect(context.stderr.content).toContain('No previous project is available.');
+  });
+});
+
 function createContext(directory: string): {
   value: CliContext;
   stdout: CaptureStream;

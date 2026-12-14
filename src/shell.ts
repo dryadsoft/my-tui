@@ -1,17 +1,18 @@
 export function renderZshInit(): string {
   return `pj() {
+  case "\${1-}" in
+    add|list|remove)
+      command my-tui projects "$@"
+      return $?
+      ;;
+  esac
+
   local target
-  target="$(command my-tui select)"
-  local exit_code=$?
-
-  if (( exit_code != 0 )); then
-    return $exit_code
-  fi
-
+  target="$(command my-tui select "$@")" || return $?
   if [[ -n "$target" ]]; then
-    builtin cd -- "$target"
+    builtin cd -- "$target" || return $?
+    command my-tui _visit "$target" || return 0
   fi
-
   return 0
 }`;
 }

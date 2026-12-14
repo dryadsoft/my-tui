@@ -22,13 +22,55 @@ describe('zsh integration', () => {
     const bin = path.join(directory, 'bin');
     await mkdir(target);
     await mkdir(bin);
-    await installFakeCli(bin, '#!/bin/sh\nprintf \'%s\\n\' "$TARGET_PROJECT"\n');
+    await installFakeCli(bin, `#!/bin/sh
+[ "$1" = _visit ] && exit 0
+[ "$#" -eq 1 ] && [ "$1" = select ] || exit 99
+printf '%s\\n' "$TARGET_PROJECT"
+`);
 
     const result = runZsh(directory, bin, target, `${renderZshInit()}\npj\nprint -r -- "$PWD"`);
 
     expect(result.status).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout.trim()).toBe(target);
+  });
+
+  it.each(['swp', '한글 project', '-'])('records a successful pj %s after changing directories', async query => {
+    const directory = await makeTemporaryDirectory();
+    const bin = path.join(directory, 'bin');
+    const target = path.join(await realpath(directory), 'Project Name');
+    await mkdir(bin);
+    await mkdir(target);
+    await installFakeCli(bin, `#!/bin/sh
+if [ "$1" = select ] && [ "$#" -eq 2 ] && [ "$2" = "${query}" ]; then
+  printf '%s\\n' "$TARGET_PROJECT"
+elif [ "$1" = _visit ]; then
+  printf '%s\\n' "$PWD" "$2"
+  exit 1
+else
+  exit 99
+fi
+`);
+
+    const result = runZsh(directory, bin, target, `${renderZshInit()}\npj "${query}"`);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${target}\n${target}\n`);
+  });
+
+  it('does not record a failed directory change', async () => {
+    const directory = await makeTemporaryDirectory();
+    const bin = path.join(directory, 'bin');
+    await mkdir(bin);
+    await installFakeCli(bin, `#!/bin/sh
+if [ "$1" = select ]; then
+  printf '%s\\n' "$TARGET_PROJECT"
+else
+  echo unexpected-visit
+fi
+`);
+    const result = runZsh(directory, bin, path.join(directory, 'missing'), `${renderZshInit()}\npj`);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe('');
   });
 
   it('does not move on cancel and propagates command failures', async () => {
@@ -52,6 +94,40 @@ describe('zsh integration', () => {
       `${renderZshInit()}\nFAKE_STATUS=130 pj\nprint -r -- $?`,
     );
     expect(interrupted.stdout.trim()).toBe('130');
+  });
+
+  it.each([
+    ['add', ['add'], 0],
+    ['add "한글 project" --label "Project label"', ['add', '한글 project', '--label', 'Project label'], 0],
+    ['list', ['list'], 0],
+    ['remove "한글 project"', ['remove', '한글 project'], 1],
+  ])('forwards pj %s directly to project management', async (command, args, status) => {
+    const directory = await makeTemporaryDirectory();
+    const target = path.join(directory, '한글 project');
+    const bin = path.join(directory, 'bin');
+    await mkdir(target);
+    await mkdir(bin);
+    await installFakeCli(bin, `#!/bin/sh
+printf '%s\\n' "$TARGET_PROJECT" "$@"
+printf '%s\\n' 'project command stderr' >&2
+exit "$FAKE_STATUS"
+`);
+
+    const result = runZsh(
+      directory,
+      bin,
+      target,
+      `${renderZshInit()}\nFAKE_STATUS=${status} pj ${command}\nprint -r -- "$PWD:$?"`,
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim().split('\n')).toEqual([
+      target,
+      'projects',
+      ...args,
+      `${await realpath(directory)}:${status}`,
+    ]);
+    expect(result.stderr).toBe('project command stderr\n');
   });
 });
 

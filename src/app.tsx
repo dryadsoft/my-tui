@@ -1,11 +1,13 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {Box, Text, useApp, useInput, useStdout} from 'ink';
+import {filterProjects} from './search.js';
 import type {Project} from './types.js';
 
 const CONTROL_CHARACTER_GLOBAL = /[\u0000-\u001f\u007f-\u009f]/gu;
 
 export interface ProjectSelectorProps {
   projects: Project[];
+  initialQuery?: string;
   onSelect: (project: Project) => void;
   onCancel: () => void;
   onInterrupt: () => void;
@@ -13,15 +15,16 @@ export interface ProjectSelectorProps {
 
 export function ProjectSelector({
   projects,
+  initialQuery = '',
   onSelect,
   onCancel,
   onInterrupt,
 }: ProjectSelectorProps) {
   const {exit} = useApp();
   const {stdout} = useStdout();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const queryRef = useRef('');
+  const queryRef = useRef(initialQuery);
   const selectedIndexRef = useRef(0);
   const filteredProjects = useMemo(() => filterProjects(projects, query), [projects, query]);
   const safeSelectedIndex = filteredProjects.length
@@ -60,6 +63,11 @@ export function ProjectSelector({
         .replace(CONTROL_CHARACTER_GLOBAL, '');
       const nextQuery = queryRef.current + appendedText;
       queryRef.current = nextQuery;
+      if (appendedText) {
+        selectedIndexRef.current = 0;
+        setQuery(nextQuery);
+        setSelectedIndex(0);
+      }
       const currentProjects = filterProjects(projects, nextQuery);
       const project = currentProjects[selectedIndexRef.current];
       if (project) {
@@ -117,7 +125,7 @@ export function ProjectSelector({
         Projects <Text dimColor>({filteredProjects.length}/{projects.length})</Text>
       </Text>
       <Text>
-        Search: <Text color="cyan">{query || 'Type to filter'}</Text>
+        Search: <Text color="cyan">{query ? sanitize(query) : 'Type to filter'}</Text>
       </Text>
       {visibleProjects.length ? (
         visibleProjects.map((project, offset) => {
@@ -142,17 +150,6 @@ export function ProjectSelector({
       </Box>
       <Text dimColor>↑↓ Move · Enter Select · Esc Cancel</Text>
     </Box>
-  );
-}
-
-export function filterProjects(projects: Project[], query: string): Project[] {
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  if (!normalizedQuery) {
-    return projects;
-  }
-
-  return projects.filter(project =>
-    `${project.name}\n${project.path}`.toLocaleLowerCase().includes(normalizedQuery),
   );
 }
 

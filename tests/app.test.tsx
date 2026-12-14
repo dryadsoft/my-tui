@@ -1,6 +1,7 @@
 import {render} from 'ink-testing-library';
 import {describe, expect, it, vi} from 'vitest';
-import {filterProjects, ProjectSelector, sanitize} from '../src/app.js';
+import {ProjectSelector, sanitize} from '../src/app.js';
+import {filterProjects} from '../src/search.js';
 import type {Project} from '../src/types.js';
 
 const projects: Project[] = [
@@ -80,6 +81,31 @@ describe('ProjectSelector', () => {
     expect(onSelect).toHaveBeenCalledWith(projects[2]);
   });
 
+  it('prefills the initial query and waits for Enter after editing down to one match', async () => {
+    const onSelect = vi.fn();
+    const instance = render(
+      <ProjectSelector
+        projects={projects}
+        initialQuery="gmz"
+        onSelect={onSelect}
+        onCancel={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    );
+
+    expect(instance.lastFrame()).toContain('Search: gmz');
+    expect(instance.lastFrame()).toContain('No matching projects.');
+    instance.stdin.write('\r');
+    instance.stdin.write('\u007F');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('› Gamma');
+    expect(onSelect).not.toHaveBeenCalled();
+
+    instance.stdin.write('\r');
+    await renderTick();
+    expect(onSelect).toHaveBeenCalledWith(projects[2]);
+  });
+
   it('clamps arrow navigation at both list boundaries', async () => {
     const onSelect = vi.fn();
     const instance = render(
@@ -139,6 +165,21 @@ describe('filterProjects', () => {
     expect(filterProjects(projects, 'alpha')).toEqual([projects[0]]);
     expect(filterProjects(projects, 'SERVER')).toEqual([projects[2]]);
     expect(filterProjects(projects, '  ')).toEqual(projects);
+  });
+
+  it('ranks name matches above path matches and preserves input order within a rank', () => {
+    const pathMatch = {name: 'Tools', path: '/work/abc/tools'};
+    const fuzzy = {name: 'A Big Client', path: '/work/client'};
+    const substring = {name: 'Open ABC', path: '/work/open'};
+    const firstPrefix = {name: 'ABC Two', path: '/work/two'};
+    const secondPrefix = {name: 'ABC One', path: '/work/one'};
+    const exact = {name: 'ABC', path: '/work/term'};
+    const fuzzyPath = {name: 'Tools', path: '/alpha/beta/charlie/tools'};
+    const candidates = [pathMatch, fuzzy, substring, firstPrefix, secondPrefix, exact, fuzzyPath];
+
+    expect(filterProjects(candidates, 'abc')).toEqual([
+      exact, firstPrefix, secondPrefix, substring, fuzzy, pathMatch,
+    ]);
   });
 });
 
