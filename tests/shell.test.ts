@@ -38,7 +38,7 @@ describe.each(shells)('%s integration', shell => {
     await mkdir(bin);
     await installFakeCli(bin, `#!/bin/sh
 [ "$1" = _visit ] && exit 0
-[ "$#" -eq 1 ] && [ "$1" = select ] || exit 99
+[ "$#" -eq 0 ] || exit 99
 printf '%s\\n' "$TARGET_PROJECT"
 `);
 
@@ -56,7 +56,7 @@ printf '%s\\n' "$TARGET_PROJECT"
     await mkdir(bin);
     await mkdir(target);
     await installFakeCli(bin, `#!/bin/sh
-if [ "$1" = select ] && [ "$#" -eq 2 ] && [ "$2" = "${query}" ]; then
+if [ "$#" -eq 1 ] && [ "$1" = "${query}" ]; then
   printf '%s\\n' "$TARGET_PROJECT"
 elif [ "$1" = _visit ]; then
   printf '%s\\n' "$PWD" "$2"
@@ -76,7 +76,7 @@ fi
     const bin = path.join(directory, 'bin');
     await mkdir(bin);
     await installFakeCli(bin, `#!/bin/sh
-if [ "$1" = select ]; then
+if [ "$#" -eq 0 ]; then
   printf '%s\\n' "$TARGET_PROJECT"
 else
   echo unexpected-visit
@@ -115,7 +115,12 @@ fi
     ['add "한글 project" --label "Project label"', ['add', '한글 project', '--label', 'Project label'], 0],
     ['list', ['list'], 0],
     ['remove "한글 project"', ['remove', '한글 project'], 1],
-  ])('forwards pj %s directly to project management', async (command, args, status) => {
+    ['init bash', ['init', 'bash'], 0],
+    ['--help', ['--help'], 0],
+    ['-h', ['-h'], 0],
+    ['--version', ['--version'], 0],
+    ['-v', ['-v'], 0],
+  ])('forwards pj %s directly to the binary', async (command, args, status) => {
     const directory = await makeTemporaryDirectory();
     const target = path.join(directory, '한글 project');
     const bin = path.join(directory, 'bin');
@@ -123,7 +128,7 @@ fi
     await mkdir(bin);
     await installFakeCli(bin, `#!/bin/sh
 printf '%s\\n' "$TARGET_PROJECT" "$@"
-printf '%s\\n' 'project command stderr' >&2
+printf '%s\\n' 'command stderr' >&2
 exit "$FAKE_STATUS"
 `);
 
@@ -137,16 +142,15 @@ exit "$FAKE_STATUS"
     expect(result.status).toBe(0);
     expect(result.stdout.trim().split('\n')).toEqual([
       target,
-      'projects',
       ...args,
       `${await realpath(directory)}:${status}`,
     ]);
-    expect(result.stderr).toBe('project command stderr\n');
+    expect(result.stderr).toBe('command stderr\n');
   });
 });
 
 async function installFakeCli(bin: string, script: string): Promise<void> {
-  const executable = path.join(bin, 'my-tui');
+  const executable = path.join(bin, 'pj');
   await writeFile(executable, script, 'utf8');
   await chmod(executable, 0o755);
 }

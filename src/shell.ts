@@ -1,17 +1,17 @@
 export function renderShellInit(): string {
   return `pj() {
   case "\${1-}" in
-    add|list|remove)
-      command my-tui projects "$@"
+    add|list|remove|init|--help|-h|--version|-v)
+      command pj "$@"
       return $?
       ;;
   esac
 
   local target
-  target="$(command my-tui select "$@")" || return $?
+  target="$(command pj "$@")" || return $?
   if [[ -n "$target" ]]; then
     builtin cd -- "$target" || return $?
-    command my-tui _visit "$target" || return 0
+    command pj _visit "$target" || return 0
   fi
   return 0
 }`;

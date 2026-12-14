@@ -25,6 +25,23 @@ it.each(['bash', 'zsh'])('initializes pj for %s', async shell => {
   expect(context.stderr.content).toBe('');
 });
 
+it.each(['--help', '-h'])('shows pj usage with %s', async option => {
+  const context = createContext(await makeTemporaryDirectory());
+  expect(await runCli([option], context.value)).toBe(0);
+  expect(context.stdout.content).toContain('pj add [path] [--label <label>]');
+  expect(context.stdout.content).toContain('pj remove <path>');
+  expect(context.stdout.content).toContain('pj [query...]');
+  expect(context.stdout.content).not.toContain('my-tui projects');
+  expect(context.stderr.content).toBe('');
+});
+
+it.each(['--version', '-v'])('prints the version with %s', async option => {
+  const context = createContext(await makeTemporaryDirectory());
+  expect(await runCli([option], context.value)).toBe(0);
+  expect(context.stdout.content).toMatch(/^\d+\.\d+\.\d+\n$/u);
+  expect(context.stderr.content).toBe('');
+});
+
 describe('project commands', () => {
   it('opens the multi-select manager when add has no path and writes one batch result', async () => {
     const directory = await makeTemporaryDirectory();
@@ -44,7 +61,7 @@ describe('project commands', () => {
     });
 
     expect(await runCli(
-      ['projects', 'add'],
+      ['add'],
       context.value,
       {runProjectManager},
     )).toBe(0);
@@ -71,7 +88,7 @@ describe('project commands', () => {
     });
 
     expect(await runCli(
-      ['projects', 'add'],
+      ['add'],
       context.value,
       {runProjectManager},
     )).toBe(0);
@@ -88,7 +105,6 @@ describe('project commands', () => {
     const context = createContext(directory);
 
     expect(await runCli([
-      'projects',
       'add',
       projectPath,
       '--label',
@@ -103,38 +119,62 @@ describe('project commands', () => {
     });
 
     context.stdout.clear();
-    expect(await runCli(['projects', 'list'], context.value)).toBe(0);
+    expect(await runCli(['list'], context.value)).toBe(0);
     expect(context.stdout.content).toBe(`Selected\t${canonicalPath}\n`);
     expect(context.stdout.content).not.toContain('nested-child');
   });
 
-  it('keeps roots as a deprecated compatibility alias', async () => {
-    const directory = await makeTemporaryDirectory();
-    const projectPath = path.join(directory, 'legacy-command');
-    await mkdir(projectPath);
-    const context = createContext(directory);
+  it('prints a registration hint on stdout for an empty list', async () => {
+    const context = createContext(await makeTemporaryDirectory());
 
-    expect(await runCli(['roots', 'add', projectPath], context.value)).toBe(0);
-    expect(context.stderr.content).toContain('`my-tui roots` is deprecated');
+    expect(await runCli(['list'], context.value)).toBe(0);
+    expect(context.stdout.content).toBe('No projects registered. Run: pj add\n');
+    expect(context.stderr.content).toBe('');
+  });
 
-    context.stdout.clear();
-    context.stderr.clear();
-    expect(await runCli(['roots', 'list'], context.value)).toBe(0);
-    expect(context.stdout.content).toContain('legacy-command');
-    expect(context.stderr.content).toContain('`my-tui roots` is deprecated');
+  it.each([
+    {args: ['add', 'one', 'two'], usage: 'pj add [path] [--label <label>]'},
+    {args: ['remove'], usage: 'pj remove <path>'},
+    {args: ['list', 'extra'], usage: 'pj list'},
+  ])('names the pj command in usage errors for $args', async ({args, usage}) => {
+    const context = createContext(await makeTemporaryDirectory());
+    expect(await runCli(args, context.value)).toBe(1);
+    expect(context.stdout.content).toBe('');
+    expect(context.stderr.content).toContain(`Usage: ${usage}\n`);
   });
 });
 
-describe('select command', () => {
+describe('project selection', () => {
+  it('prints the first-run hint on stderr without writing a path', async () => {
+    const context = createContext(await makeTemporaryDirectory());
+
+    expect(await runCli([], context.value)).toBe(1);
+    expect(context.stdout.content).toBe('');
+    expect(context.stderr.content).toBe('No projects registered. Run: pj add\n');
+  });
+
+  it.each(['roots list', 'projects list', 'select alpha'])('treats %s as a query', async label => {
+    const directory = await makeTemporaryDirectory();
+    const projectPath = path.join(directory, 'sample');
+    await mkdir(projectPath);
+    const context = createContext(directory);
+    expect(await runCli(['add', projectPath, '--label', label], context.value)).toBe(0);
+    context.stdout.clear();
+
+    expect(await runCli(label.split(' '), context.value)).toBe(0);
+    expect(context.stdout.content).toBe(`${await realpath(projectPath)}\n`);
+    expect(context.stderr.content).toBe('');
+  });
+
   it('emits only the unique initial match on stdout without a TTY', async () => {
     const directory = await makeTemporaryDirectory();
     const projectPath = path.join(directory, 'two-words');
     await mkdir(projectPath);
     const context = createContext(directory);
-    expect(await runCli(['projects', 'add', projectPath, '--label', 'Alpha Team'], context.value)).toBe(0);
+    expect(await runCli(['add', projectPath, '--label', 'Alpha Team'], context.value)).toBe(0);
     context.stdout.clear();
 
-    expect(await runCli(['select', 'alpha', 'team'], context.value)).toBe(0);
+    expect(await runCli(['alpha', 'team'], context.value)).toBe(0);
     expect(context.stdout.content).toBe(`${await realpath(projectPath)}\n`);
     expect(context.stderr.content).toBe('');
   });
@@ -146,13 +186,13 @@ describe('select command', () => {
     await mkdir(exact);
     await mkdir(prefix);
     const context = createContext(directory);
-    expect(await runCli(['projects', 'add', exact, '--label', 'Alpha'], context.value)).toBe(0);
-    expect(await runCli(['projects', 'add', prefix, '--label', 'Alpha Team'], context.value)).toBe(0);
+    expect(await runCli(['add', exact, '--label', 'Alpha'], context.value)).toBe(0);
+    expect(await runCli(['add', prefix, '--label', 'Alpha Team'], context.value)).toBe(0);
 
-    for (const query of ['unknown', 'Alpha', '  ']) {
+    for (const args of [[], ['unknown'], ['Alpha'], ['  ']]) {
       context.stdout.clear();
       context.stderr.clear();
-      expect(await runCli(['select', query], context.value)).toBe(1);
+      expect(await runCli(args, context.value)).toBe(1);
       expect(context.stdout.content).toBe('');
       expect(context.stderr.content).toContain('Project selection requires an interactive TTY.');
     }
@@ -165,13 +205,13 @@ describe('select command', () => {
     for (const name of ['first', 'second']) {
       const target = path.join(root, name);
       await mkdir(target);
-      expect(await runCli(['projects', 'add', target], context.value)).toBe(0);
+      expect(await runCli(['add', target], context.value)).toBe(0);
       context.stdout.clear();
       context.value.cwd = target;
       expect(await runCli(['_visit', target], context.value)).toBe(0);
       expect(context.stdout.content).toBe('');
     }
-    expect(await runCli(['select', '-'], context.value)).toBe(0);
+    expect(await runCli(['-'], context.value)).toBe(0);
     expect(context.stdout.content).toBe(`${path.join(root, 'first')}\n`);
     expect(context.stderr.content).toBe('');
   });
@@ -181,10 +221,10 @@ describe('select command', () => {
     const projectPath = path.join(directory, 'first');
     await mkdir(projectPath);
     const context = createContext(directory);
-    expect(await runCli(['projects', 'add', projectPath], context.value)).toBe(0);
+    expect(await runCli(['add', projectPath], context.value)).toBe(0);
     context.stdout.clear();
 
-    expect(await runCli(['select', '-'], context.value)).toBe(1);
+    expect(await runCli(['-'], context.value)).toBe(1);
     expect(context.stdout.content).toBe('');
     expect(context.stderr.content).toContain('No previous project is available.');
   });

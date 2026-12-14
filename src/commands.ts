@@ -8,6 +8,7 @@ import {filterProjects} from './search.js';
 import {renderShellInit} from './shell.js';
 
 const VERSION = '0.3.1';
+const PJ_EMPTY_PROJECTS_HINT = 'No projects registered. Run: pj add';
 
 export interface CliContext {
   cwd: string;
@@ -28,7 +29,7 @@ export async function runCli(
   dependencies?: CliDependencies,
 ): Promise<number> {
   try {
-    if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
+    if (argv[0] === '--help' || argv[0] === '-h') {
       context.stdout.write(helpText());
       return 0;
     }
@@ -47,23 +48,18 @@ export async function runCli(
         await recordVisit(target, getConfigPath(context.env, context.home));
         return 0;
       }
-      case 'projects':
-        return await runProjects(args, context, dependencies);
-      case 'roots':
-        context.stderr.write(
-          'Warning: `my-tui roots` is deprecated; use `my-tui projects`.\n',
-        );
-        return await runProjects(args, context, dependencies);
-      case 'select':
-        return await runSelect(args, context);
+      case 'add':
+      case 'remove':
+      case 'list':
+        return await runProjects(argv, context, dependencies);
       case 'init':
         if (args.length === 1 && (args[0] === 'zsh' || args[0] === 'bash')) {
           context.stdout.write(`${renderShellInit()}\n`);
           return 0;
         }
-        throw new Error('Usage: my-tui init <zsh|bash>');
+        throw new Error('Usage: pj init <zsh|bash>');
       default:
-        throw new Error(`Unknown command: ${command ?? ''}`);
+        return await runSelect(argv, context);
     }
   } catch (error) {
     context.stderr.write(`Error: ${errorMessage(error)}\n`);
@@ -110,7 +106,7 @@ async function runProjects(
         return 0;
       }
       if (parsed.positionals.length !== 1) {
-        throw new Error('Usage: my-tui projects add [path] [--label <label>]');
+        throw new Error('Usage: pj add [path] [--label <label>]');
       }
       const result = await addProject(config, parsed.positionals[0]!, parsed.values.label, {
         cwd: context.cwd,
@@ -124,7 +120,7 @@ async function runProjects(
     }
     case 'remove': {
       if (actionArgs.length !== 1) {
-        throw new Error('Usage: my-tui projects remove <path>');
+        throw new Error('Usage: pj remove <path>');
       }
       const result = await removeProject(config, actionArgs[0]!, {
         cwd: context.cwd,
@@ -139,10 +135,10 @@ async function runProjects(
     }
     case 'list':
       if (actionArgs.length !== 0) {
-        throw new Error('Usage: my-tui projects list');
+        throw new Error('Usage: pj list');
       }
       if (!config.projects.length) {
-        context.stdout.write('No projects configured.\n');
+        context.stdout.write(`${PJ_EMPTY_PROJECTS_HINT}\n`);
         return 0;
       }
       for (const project of config.projects) {
@@ -150,7 +146,7 @@ async function runProjects(
       }
       return 0;
     default:
-      throw new Error('Usage: my-tui projects add|remove|list');
+      throw new Error('Usage: pj add|remove|list');
   }
 }
 
@@ -158,7 +154,8 @@ async function runSelect(args: string[], context: CliContext): Promise<number> {
   const configPath = getConfigPath(context.env, context.home);
   const config = await readConfig(configPath);
   if (!config.projects.length) {
-    throw new Error('No projects configured. Run: my-tui projects add <path>');
+    context.stderr.write(`${PJ_EMPTY_PROJECTS_HINT}\n`);
+    return 1;
   }
 
   const {projects, warnings, readableProjectCount} = await discoverProjects(config);
@@ -198,17 +195,17 @@ async function runSelect(args: string[], context: CliContext): Promise<number> {
 }
 
 function helpText(): string {
-  return `my-tui ${VERSION}
+  return `pj ${VERSION}
 
 Usage:
-  my-tui projects add [path] [--label <label>]
-  my-tui projects remove <path>
-  my-tui projects list
-  my-tui select [query...]
-  my-tui select -
-  my-tui init <zsh|bash>
-  my-tui --help
-  my-tui --version
+  pj add [path] [--label <label>]
+  pj remove <path>
+  pj list
+  pj [query...]
+  pj -
+  pj init <zsh|bash>
+  pj --help
+  pj --version
 `;
 }
 

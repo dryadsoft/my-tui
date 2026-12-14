@@ -2,10 +2,10 @@
   "name": "my-tui",
   "version": "0.3.1",
   "private": true,
-  "description": "Choose a project in a terminal and move the current zsh session to it.",
+  "description": "Choose a project in a terminal and move the current Bash or zsh session to it.",
   "type": "module",
   "bin": {
-    "my-tui": "dist/cli.js"
+    "pj": "dist/cli.js"
   },
   "engines": {
     "node": ">=22"
