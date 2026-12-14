@@ -15,6 +15,19 @@ https://github.com/dryadsoft/my-tui/blob/main/README.md
 기존 프로젝트 목록과 방문 기록은 그대로 두고, 설치 결과와 첫 사용법을 알려 줘.
 ```
 
+## AI로 업데이트하기 (권장)
+
+이미 설치했다면 아래 요청만 복사해 터미널을 사용할 수 있는 AI에 보내세요.
+
+```text
+아래 README의 AI 업데이트 절차를 따라 이 컴퓨터의 my-tui를 최신 상태로 업데이트해 줘.
+https://github.com/dryadsoft/my-tui/blob/main/README.md
+
+지금 쓰는 설치 경로와 셸을 확인하고, 실행 명령이 my-tui인 이전 설치라면 pj로 전환해 줘.
+프로젝트 목록과 방문 기록을 보존하고, 새 대화형 셸에서 실제 폴더 이동까지 확인해 줘.
+업데이트 전후 커밋 해시와 확인 결과를 알려 줘.
+```
+
 <details>
 <summary>AI 설치 절차</summary>
 
@@ -22,6 +35,15 @@ https://github.com/dryadsoft/my-tui/blob/main/README.md
 2. 저장소가 없으면 아래 직접 설치 절차에 따라 복제합니다. 이미 있다면 원격 URL과 작업 상태를 확인합니다. 같은 저장소이며 변경 사항이 없으면 재사용하고 필요할 때만 `git pull --ff-only`로 갱신합니다. 수정 중인 체크아웃은 보존하고 필요하면 다른 경로에 새로 클론합니다. 아래 직접 설치 절차대로 `npm ci`, `npm run build`, `npm link`를 실행합니다.
 3. 사용자의 대화형 셸 설정에서 기존 초기화 줄을 아래 표에 맞게 교체하거나 새 초기화 줄을 한 번만 등록합니다. 해당 셸에서 이미 쓰는 별도의 `pj` 명령, 함수 또는 별칭이 있으면 보존하고 충돌을 알립니다.
 4. 새 대화형 셸을 열어 `type pj`로 함수가 로드됐는지 확인합니다. 이 셸의 서브셸에서 `XDG_CONFIG_HOME`에 임시 설정 디렉터리를 설정하고 `export`합니다. 별도의 임시 프로젝트 폴더를 `pj add <테스트 폴더> --label pj-smoke`로 등록합니다. `pj pj-smoke`를 실행하고 같은 서브셸에서 `pwd -P`가 테스트 폴더의 실제 경로인지 확인합니다. 검증이 끝나면 이번에 만든 임시 폴더를 정리합니다.
+
+</details>
+
+<details>
+<summary>AI 업데이트 절차</summary>
+
+1. 사용자가 실제로 쓰는 Bash 또는 zsh에서 `type -a pj`와 `type -a my-tui`로 명령을 확인합니다. `npm root --global` 아래의 `my-tui` 링크와 실제 실행 파일을 따라가 활성 체크아웃을 찾습니다. 업데이트 전 커밋을 `git rev-parse --short HEAD`로 기록하고 체크아웃의 `package.json`에서 `bin` 키가 `my-tui`인지 `pj`인지 확인합니다. 두 설치의 버전 문자열은 같을 수 있습니다.
+2. 아래 직접 업데이트 절차에서 해당하는 경로를 따릅니다. 변경 사항이나 로컬 커밋이 있거나 링크가 다른 설치를 가리키면 보존하고 상황을 알립니다. `origin` 확인과 가져오기가 끝난 뒤, 이전 `my-tui` 링크가 확인된 경우에만 업데이트 전에 해제합니다.
+3. 셸 설정에 현재 초기화 줄을 한 번만 남기고, 별도의 `pj` 함수나 별칭은 보존합니다. 새 대화형 셸에서 `type pj`, `pj --help`, `pj list`를 확인하고 AI 설치 절차의 임시 프로젝트 검증을 실행합니다. 업데이트 전후 커밋 해시와 확인 결과를 보고합니다.
 
 </details>
 
@@ -44,17 +66,49 @@ npm link
 | Bash | `~/.bashrc` | `eval "$(command pj init bash)"` |
 | zsh | `~/.zshrc` | `eval "$(command pj init zsh)"` |
 
-새 터미널을 열거나 표의 `eval` 명령을 현재 터미널에서 실행합니다. 업데이트할 때는 저장소에서 `git pull --ff-only`, `npm ci`, `npm run build`를 차례로 실행한 뒤 셸 함수를 다시 불러옵니다.
+새 터미널을 열거나 표의 `eval` 명령을 현재 터미널에서 실행합니다.
 
 프로젝트 목록과 방문 기록은 각 PC에 따로 저장됩니다. 새 PC에서는 해당 PC의 폴더를 `pj add`로 등록하세요.
 
-### 기존 설치에서 전환하기
+## 직접 업데이트
 
-실행 명령은 `pj` 하나입니다. 패키지 이름과 설정 폴더 이름은 `my-tui`로 유지하므로 프로젝트를 다시 등록할 필요가 없습니다.
+아래 명령으로 현재 npm 전역 링크가 가리키는 저장소를 찾습니다.
 
-1. 이전 버전이 설치된 저장소에서 **업데이트 전에** `npm unlink --global my-tui`로 기존 실행 링크를 해제합니다.
-2. `git pull --ff-only`, `npm ci`, `npm run build`, `npm link`를 차례로 실행합니다.
-3. 셸 설정 파일의 이전 초기화 줄을 위 표의 한 줄로 교체하고 새 터미널에서 `pj --help`와 `pj list`를 확인합니다.
+```sh
+cd -P "$(npm root --global)/my-tui" && pwd -P
+```
+
+저장소로 이동한 뒤 `git status --short --branch`로 변경 사항이 없는 `main`인지 확인하고, `git remote get-url origin`으로 GitHub의 `dryadsoft/my-tui` 저장소인지 확인합니다. 아래 명령으로 원격을 가져온 뒤 현재 커밋에서 `origin/main`으로 빨리 감기할 수 있는지 확인합니다. 확인 명령이 실패하면 로컬 작업을 보존하고 중단합니다.
+
+```sh
+git fetch origin && git merge-base --is-ancestor HEAD origin/main && echo "Ready to update"
+```
+
+`Ready to update`가 출력되면 아래 두 방법 중 하나만 실행합니다.
+
+### 이미 `pj`를 쓰는 경우
+
+`package.json`의 `bin`에 `pj`가 있으면 다음을 실행합니다.
+
+```sh
+git merge --ff-only origin/main && npm ci && npm run build
+```
+
+### 이전 `my-tui` 실행 명령에서 전환
+
+`package.json`의 `bin`에 `my-tui`가 있고 해당 전역 링크가 현재 저장소를 가리키는지 확인합니다. `git show origin/main:package.json`에서 업데이트 대상의 `bin`이 `pj`인지 확인한 뒤, 아래 명령으로 이전 링크를 해제하고 새 실행 파일을 연결합니다.
+
+```sh
+npm unlink --global my-tui &&
+git merge --ff-only origin/main &&
+npm ci && npm run build && npm link
+```
+
+셸 설정의 이전 초기화 줄을 직접 설치 표의 한 줄로 교체합니다. 패키지와 설정 폴더 이름은 `my-tui`이며 기존 프로젝트 목록과 방문 기록을 그대로 사용합니다.
+
+### 업데이트 확인
+
+업데이트를 마치면 새 터미널에서 `pj --help`와 `pj list`를 실행합니다. 이미 열어 둔 터미널에서도 직접 설치 표의 `eval` 명령으로 셸 함수를 다시 불러올 수 있습니다.
 
 ## 빠른 시작
 
