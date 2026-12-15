@@ -1,8 +1,9 @@
 import {render} from 'ink-testing-library';
 import {describe, expect, it, vi} from 'vitest';
-import {ProjectSelector, sanitize} from '../src/app.js';
+import {groupTitleStyle, ProjectSelector, sanitize} from '../src/app.js';
 import {filterProjects} from '../src/search.js';
 import type {Project} from '../src/types.js';
+import {panelText} from './selector-frame.js';
 
 const projects: Project[] = [
   {
@@ -19,7 +20,81 @@ const projects: Project[] = [
   },
 ];
 
+const groupedProjects: Project[] = [
+  {name: 'Target Mobile', path: '/work/apps/mobile', group: 'Apps'},
+  {name: 'Target Server', path: '/work/server', group: 'Servers'},
+  {name: 'Target Tablet', path: '/work/apps/tablet', group: 'Apps'},
+  {name: 'Utilities', path: '/work/utilities', group: 'Tools'},
+  {name: 'Worker', path: '/work/worker', group: 'Servers'},
+];
+
 describe('ProjectSelector', () => {
+  it('separates search from the list and keeps the selected path at a stable row', async () => {
+    const instance = render(
+      <ProjectSelector
+        projects={groupedProjects}
+        onSelect={vi.fn()}
+        onCancel={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    );
+    const initial = instance.lastFrame()!.split('\n');
+    expect(initial[0]).toMatch(/^╭─+╮$/u);
+    expect(initial[1]).toMatch(/^│ Search › ▏ +Group 1\/3 +5\/5 │$/u);
+    expect(initial[2]).toMatch(/^╰─+╯$/u);
+    expect(initial[3]).toMatch(/^╭(─+) Projects \1╮$/u);
+    expect(initial[4]).toMatch(/^│ # Apps \(2\) +│$/u);
+    expect(initial[5]).toMatch(/^│  › Target Mobile +│$/u);
+    const footer = initial.indexOf('Path: /work/apps/mobile');
+    expect(initial[footer - 1]).toMatch(/^╰─+╯$/u);
+
+    instance.stdin.write('worker');
+    await renderTick();
+    const filtered = instance.lastFrame()!.split('\n');
+    expect(filtered[1]).toMatch(/^│ Search › worker▏ +Group 1\/1 +1\/5 │$/u);
+    expect(filtered[footer]).toBe('Path: /work/worker');
+    expect(filtered[footer - 1]).toBe(initial[footer - 1]);
+    instance.stdin.write('x');
+    await renderTick();
+    const empty = instance.lastFrame()!.split('\n');
+    expect(empty[1]).toMatch(/0\/5 │$/u);
+    expect(empty[4]).toContain('No matching projects.');
+    expect(empty[footer]).toBe('Path: —');
+  });
+
+  it('keeps long queries, marks and counts visible on resize and drops frames in short terminals', async () => {
+    const instance = render(
+      <ProjectSelector
+        projects={groupedProjects}
+        onSave={vi.fn()}
+        onSelect={vi.fn()}
+        onCancel={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    );
+    Object.defineProperty(instance.stdout, 'columns', {value: 24});
+    Object.defineProperty(instance.stdout, 'rows', {value: 12, configurable: true});
+    instance.stdout.emit('resize');
+    instance.stdin.write(' ');
+    instance.stdin.write('가나다라마바사아자차');
+    await renderTick();
+    const narrow = instance.lastFrame()!.split('\n');
+    expect(narrow).toHaveLength(11);
+    expect(narrow[1]).toMatch(/^│ › ….*자차▏ +\+1 +0\/5 │$/u);
+    expect(narrow[3]).toMatch(/^╭─+ Projects ─+╮$/u);
+
+    Object.defineProperty(instance.stdout, 'rows', {value: 8});
+    instance.stdout.emit('resize');
+    for (let index = 0; index < 10; index++) instance.stdin.write('\u007F');
+    instance.stdin.write('\t');
+    await renderTick();
+    const short = instance.lastFrame()!;
+    expect(short.split('\n')).toHaveLength(7);
+    expect(short).not.toContain('╭');
+    expect(short).toContain('# Servers (2)\n › [ ] Target Server');
+    expect(short).toContain('Path: /work/server');
+  });
+
   it('shows labels in rows and only the selected project path in the detail line', async () => {
     const instance = render(
       <ProjectSelector
@@ -30,18 +105,134 @@ describe('ProjectSelector', () => {
       />,
     );
 
-    const initialFrame = instance.lastFrame() ?? '';
-    expect(initialFrame.split('\n').find(line => line.includes('› Alpha'))?.trim()).toBe(
-      '› Alpha',
-    );
+    const initialFrame = panelText(instance.lastFrame());
+    expect(initialFrame).toContain('Ungrouped (3)\n › Alpha\n   베타 Project\n   Gamma');
     expect(initialFrame).toContain('Path: /work/Alpha');
     expect(initialFrame).not.toContain('/개발/베타 Project');
 
     instance.stdin.write('\u001B[B');
     await renderTick();
-    const movedFrame = instance.lastFrame() ?? '';
+    const movedFrame = panelText(instance.lastFrame());
+    expect(movedFrame).toContain('Ungrouped (3)\n   Alpha\n › 베타 Project\n   Gamma');
     expect(movedFrame).toContain('Path: /개발/베타 Project');
     expect(movedFrame).not.toContain('/work/Alpha');
+  });
+
+  it('groups interleaved projects in display order and skips headers on row movement', async () => {
+    const instance = render(
+      <ProjectSelector
+        projects={groupedProjects}
+        onSelect={vi.fn()}
+        onCancel={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    );
+
+    const lines = (panelText(instance.lastFrame())).split('\n');
+    expect(lines.filter(line => /Apps|Servers|Tools|Target |Worker|Utilities/u.test(line))).toEqual([
+      '# Apps (2)',
+      ' › Target Mobile',
+      '   Target Tablet',
+      '# Servers (2)',
+      '   Target Server',
+      '   Worker',
+      '# Tools (1)',
+      '   Utilities',
+    ]);
+
+    instance.stdin.write('\u001B[B\u001B[B');
+    await renderTick();
+    expect(panelText(instance.lastFrame())).toContain('# Servers (2)\n › Target Server\n   Worker');
+    expect(instance.lastFrame()).toContain('Path: /work/server');
+    expect(instance.lastFrame()).not.toContain('/work/apps/mobile');
+
+    instance.stdin.write('\u001B[A');
+    await renderTick();
+    expect(panelText(instance.lastFrame())).toContain('# Apps (2)\n   Target Mobile\n › Target Tablet');
+  });
+
+  it('jumps to the first project in each group and wraps with arrows and Tab', async () => {
+    const onSelect = vi.fn();
+    const instance = render(
+      <ProjectSelector
+        projects={groupedProjects}
+        onSelect={onSelect}
+        onCancel={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    );
+
+    const steps = [
+      ['\u001B[B', 'Target Tablet'],
+      ['\u001B[C', 'Target Server'],
+      ['\t', 'Utilities'],
+      ['\t', 'Target Mobile'],
+      ['\u001B[D', 'Utilities'],
+      ['\u001B[Z', 'Target Server'],
+      ['\u001B[Z', 'Target Mobile'],
+      ['\u001B[Z', 'Utilities'],
+    ] as const;
+    for (const [input, name] of steps) {
+      instance.stdin.write(input);
+      await renderTick();
+      expect(instance.lastFrame()).toContain(`› ${name}`);
+    }
+
+    instance.stdin.write('\u001B[C\r');
+    await renderTick();
+    expect(onSelect.mock.calls[0]?.[0]).toBe(groupedProjects[0]);
+  });
+
+  it('regroups search results, resets the cursor, and selects through rapid input', async () => {
+    const onSelect = vi.fn();
+    const instance = render(
+      <ProjectSelector
+        projects={groupedProjects}
+        onSelect={onSelect}
+        onCancel={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    );
+
+    instance.stdin.write('\u001B[C');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('› Target Server');
+
+    instance.stdin.write('Target');
+    await renderTick();
+    const frame = panelText(instance.lastFrame());
+    expect(frame).toContain('› Target Mobile');
+    expect(frame).toContain('Target Tablet');
+    expect(frame).toContain('Target Server');
+    expect(frame).toMatch(/Servers.*\b1\b/u);
+    expect(frame).not.toContain('Tools');
+
+    instance.stdin.write(' ');
+    instance.stdin.write('\t\r');
+    await renderTick();
+    expect(onSelect.mock.calls[0]?.[0]).toBe(groupedProjects[1]);
+  });
+
+  it.each(['/work/apps', 'zzz'])('keeps group navigation idle for query %s', async initialQuery => {
+    const instance = render(
+      <ProjectSelector
+        projects={groupedProjects}
+        initialQuery={initialQuery}
+        onSelect={vi.fn()}
+        onCancel={vi.fn()}
+        onInterrupt={vi.fn()}
+      />,
+    );
+
+    instance.stdin.write('\u001B[B');
+    await renderTick();
+    const frame = instance.lastFrame();
+    expect(frame).toContain(initialQuery === 'zzz' ? 'No matching projects.' : '› Target Tablet');
+    for (const input of ['\u001B[D', '\u001B[C', '\u001B[Z', '\t']) {
+      instance.stdin.write(input);
+      await renderTick();
+      expect(instance.lastFrame()).toBe(frame);
+    }
   });
 
   it('filters by project path and selects with Enter', async () => {
@@ -93,7 +284,7 @@ describe('ProjectSelector', () => {
       />,
     );
 
-    expect(instance.lastFrame()).toContain('Search: gmz');
+    expect(instance.lastFrame()).toContain('Search › gmz');
     expect(instance.lastFrame()).toContain('No matching projects.');
     instance.stdin.write('\r');
     instance.stdin.write('\u007F');
@@ -141,7 +332,7 @@ describe('ProjectSelector', () => {
     expect(first.lastFrame()).toContain('Path: —');
     first.stdin.write('\u007F');
     await renderTick();
-    expect(first.lastFrame()).toContain('Search: zz');
+    expect(first.lastFrame()).toContain('Search › zz');
     first.stdin.write('\u001B');
     await renderTick();
     expect(onCancel).toHaveBeenCalledOnce();
@@ -180,6 +371,17 @@ describe('filterProjects', () => {
     expect(filterProjects(candidates, 'abc')).toEqual([
       exact, firstPrefix, secondPrefix, substring, fuzzy, pathMatch,
     ]);
+  });
+});
+
+describe('groupTitleStyle', () => {
+  it('defaults to yellow and lets the user restore the terminal foreground', () => {
+    expect(groupTitleStyle(' Yellow ')).toEqual({color: 'yellow'});
+    expect(groupTitleStyle('magenta')).toEqual({color: 'magenta'});
+    expect(groupTitleStyle('terminal')).toEqual({});
+    for (const value of ['', 'constructor', 'bold', '\u001B[31m']) {
+      expect(groupTitleStyle(value)).toEqual({color: 'yellow'});
+    }
   });
 });
 

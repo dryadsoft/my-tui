@@ -2,6 +2,7 @@ import {parseArgs} from 'node:util';
 import {diffProjectSelections} from './browser.js';
 import {addProject, getConfigPath, normalizeExistingDirectory, readConfig, removeProject, writeConfig} from './config.js';
 import {discoverProjects} from './discovery.js';
+import {parseGroupColor} from './group-color.js';
 import type {AppConfig, BrowseDirectory} from './types.js';
 import type {runProjectManager} from './project-manager-runner.js';
 import {orderByRecent, previousProject, recordVisit} from './recent.js';
@@ -103,23 +104,26 @@ async function runProjects(
     case 'add': {
       const parsed = parseArgs({
         args: actionArgs,
-        options: {label: {type: 'string'}},
+        options: {label: {type: 'string'}, group: {type: 'string'}},
         allowPositionals: true,
         strict: true,
       });
       if (parsed.positionals.length === 0) {
+        if (parsed.values.group !== undefined) {
+          throw new Error('`--group` requires a project path.');
+        }
         if (parsed.values.label) {
           throw new Error('`--label` requires a project path.');
         }
         return runRegistration(config, configPath, context, dependencies);
       }
       if (parsed.positionals.length !== 1) {
-        throw new Error('Usage: pj add [path] [--label <label>]');
+        throw new Error('Usage: pj add [path] [--label <label>] [--group <name>]');
       }
       const result = await addProject(config, parsed.positionals[0]!, parsed.values.label, {
         cwd: context.cwd,
         home: context.home,
-      });
+      }, parsed.values.group);
       await writeConfig(configPath, result.config);
       context.stdout.write(
         `${result.updated ? 'Saved' : 'Already registered'}: ${result.project.label} (${result.project.path})\n`,
@@ -176,7 +180,7 @@ async function runRegistration(
     return result.exitCode;
   }
   const diff = diffProjectSelections(result.initialProjects, result.projects);
-  await writeConfig(configPath, {version: 2, projects: result.projects});
+  await writeConfig(configPath, {...config, projects: result.projects});
   context.stdout.write(
     `Added ${diff.added}, removed ${diff.removed}, total ${result.projects.length}.\n`,
   );
@@ -224,7 +228,7 @@ async function runSelect(args: string[], context: CliContext): Promise<number> {
     stdin: context.stdin,
     stdout: context.stdout,
     stderr: context.stderr,
-  }, initialQuery);
+  }, initialQuery, configPath, parseGroupColor(context.env.PJ_GROUP_COLOR) ?? config.groupColor);
 }
 
 function helpText(version: string): string {
@@ -232,7 +236,7 @@ function helpText(version: string): string {
 
 Usage:
   pj scan [path]
-  pj add [path] [--label <label>]
+  pj add [path] [--label <label>] [--group <name>]
   pj remove <path>
   pj list
   pj [query...]
@@ -240,6 +244,12 @@ Usage:
   pj init <zsh|bash>
   pj --help
   pj --version
+
+Selector:
+  ↑↓ Move   ←→ or Tab/Shift+Tab Jump groups   Enter Select   Esc Cancel
+  Space (empty search) or Ctrl+X Mark   Ctrl+G Set group
+  Ctrl+N Rename group   Ctrl+R Reorder within group
+  Ctrl+S Settings (group title color)   ↑↓ Preview   Enter Save   Esc Back
 `;
 }
 

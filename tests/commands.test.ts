@@ -2,6 +2,7 @@ import {mkdir, readFile, realpath, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {afterEach, describe, expect, it} from 'vitest';
+import {readConfig, setGroupColor} from '../src/config.js';
 import {
   runCli,
   type CliContext,
@@ -30,6 +31,11 @@ it.each(['--help', '-h'])('shows pj usage with %s', async option => {
   expect(await runCli([option], context.value)).toBe(0);
   expect(context.stdout.content).toMatch(/^pj \d+\.\d+\.\d+\+src\.[\da-f]{12}\n/u);
   expect(context.stdout.content).toContain('pj add [path] [--label <label>]');
+  expect(context.stdout.content).toContain('--group <name>');
+  expect(context.stdout.content).toContain('Ctrl+G Set group');
+  expect(context.stdout.content).toContain('Ctrl+N Rename group');
+  expect(context.stdout.content).toContain('Ctrl+R Reorder');
+  expect(context.stdout.content).toContain('Ctrl+S Settings');
   expect(context.stdout.content).toContain('pj remove <path>');
   expect(context.stdout.content).toContain('pj [query...]');
   expect(context.stdout.content).not.toContain('my-tui projects');
@@ -44,6 +50,22 @@ it.each(['--version', '-v'])('prints the version with %s', async option => {
 });
 
 describe('project commands', () => {
+  it.each(['add', 'scan'])('preserves the group title color after interactive %s', async command => {
+    const directory = await makeTemporaryDirectory();
+    const context = interactiveContext(directory);
+    const configPath = path.join(directory, 'config', 'my-tui', 'config.json');
+    const project = {path: path.join(directory, 'Example'), label: 'Example'};
+    await mkdir(path.join(project.path, '.git'), {recursive: true});
+    await setGroupColor(configPath, 'magenta');
+    const status = await runCli([command], context.value, {
+      runProjectManager: async () => ({
+        exitCode: 0, saved: true, initialProjects: [], projects: [project],
+      }),
+    });
+    expect(status).toBe(0);
+    expect(await readConfig(configPath)).toEqual({version: 2, groupColor: 'magenta', projects: [project]});
+  });
+
   it('opens the multi-select manager when add has no path and writes one batch result', async () => {
     const directory = await makeTemporaryDirectory();
     const first = path.join(directory, 'first');
@@ -133,9 +155,27 @@ describe('project commands', () => {
     expect(context.stderr.content).toBe('');
   });
 
+  it('assigns a group by path and retains the label and list output on reassignment', async () => {
+    const directory = await makeTemporaryDirectory();
+    const context = createContext(directory);
+    const config = path.join(directory, 'config', 'my-tui', 'config.json');
+    expect(await runCli(['add', '.', '--label', 'Demo', '--group', 'Web'], context.value)).toBe(0);
+    expect(await runCli(['add', '.', '--group', '내 앱'], context.value)).toBe(0);
+    const before = await readFile(config, 'utf8');
+    const canonical = await realpath(directory);
+    expect(JSON.parse(before).projects).toEqual([{path: canonical, label: 'Demo', group: '내 앱'}]);
+    context.stdout.clear();
+    expect(await runCli(['list'], context.value)).toBe(0);
+    expect(context.stdout.content).toBe(`Demo\t${canonical}\n`);
+    expect(await runCli(['add', '--group', 'Team'], context.value)).toBe(1);
+    expect(context.stderr.content).toContain('`--group` requires a project path');
+    expect(await runCli(['add', '.', '--group', '  '], context.value)).toBe(1);
+    expect(await readFile(config, 'utf8')).toBe(before);
+  });
+
   it.each([
     {args: ['scan', 'one', 'two'], usage: 'pj scan [path]'},
-    {args: ['add', 'one', 'two'], usage: 'pj add [path] [--label <label>]'},
+    {args: ['add', 'one', 'two'], usage: 'pj add [path] [--label <label>] [--group <name>]'},
     {args: ['remove'], usage: 'pj remove <path>'},
     {args: ['list', 'extra'], usage: 'pj list'},
   ])('names the pj command in usage errors for $args', async ({args, usage}) => {
@@ -147,13 +187,6 @@ describe('project commands', () => {
 });
 
 describe('pj scan', () => {
-  function interactiveContext(directory: string) {
-    const context = createContext(directory);
-    context.value.stdin = {isTTY: true} as NodeJS.ReadStream;
-    context.value.stderr.isTTY = true;
-    return context;
-  }
-
   it('scans the working directory and saves only after review', async () => {
     const directory = await makeTemporaryDirectory();
     const context = interactiveContext(directory);
@@ -299,6 +332,13 @@ describe('project selection', () => {
     expect(context.stderr.content).toContain('No previous project is available.');
   });
 });
+
+function interactiveContext(directory: string) {
+  const context = createContext(directory);
+  context.value.stdin = {isTTY: true} as NodeJS.ReadStream;
+  context.value.stderr.isTTY = true;
+  return context;
+}
 
 function createContext(directory: string): {
   value: CliContext;

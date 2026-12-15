@@ -1,158 +1,403 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
-import {Box, Text, useApp, useInput, useStdout} from 'ink';
-import {filterProjects} from './search.js';
+import {Fragment, useMemo, useRef, useState} from 'react';
+import {Box, Text, useApp, useInput, useWindowSize, type Key} from 'ink';
+import {DEFAULT_GROUP_COLOR, GROUP_COLORS, groupTitleStyle, type GroupColor} from './group-color.js';
+import {
+  editGroup, editOrder, moveEditor, projectEdit,
+  type Editor, type ProjectEdit, type RenameEditor,
+} from './project-editor.js';
+import {orderProjects, projectList, visibleItems, type ProjectList} from './project-groups.js';
+import {
+  Choice, ColorSettings, EditView, groupTitle, ProjectFrame, ProjectPath, sanitize, SearchBar,
+} from './selector-ui.js';
 import type {Project} from './types.js';
 
-const CONTROL_CHARACTER_GLOBAL = /[\u0000-\u001f\u007f-\u009f]/gu;
+export {groupTitleStyle, sanitize};
 
 export interface ProjectSelectorProps {
   projects: Project[];
   initialQuery?: string;
+  groupColor?: GroupColor;
+  onSaveColor?: (color: GroupColor) => Promise<void>;
+  onSave?: (edit: ProjectEdit) => Promise<Project[]>;
   onSelect: (project: Project) => void;
   onCancel: () => void;
   onInterrupt: () => void;
 }
 
+type SelectorEditor = Editor | {type: 'settings'; index: number};
+
+interface SelectorState {
+  projects: Project[];
+  groupColor: GroupColor;
+  query: string;
+  list: ProjectList;
+  index: number;
+  marked: Set<string>;
+  editor: SelectorEditor | undefined;
+  saving: boolean;
+  error: string;
+}
+
+function initialState(projects: Project[], query: string, groupColor: GroupColor): SelectorState {
+  const ordered = orderProjects(projects);
+  return {
+    projects: ordered,
+    groupColor,
+    query,
+    list: projectList(ordered, query),
+    index: 0,
+    marked: new Set(),
+    editor: undefined,
+    saving: false,
+    error: '',
+  };
+}
+
 export function ProjectSelector({
   projects,
   initialQuery = '',
+  groupColor = DEFAULT_GROUP_COLOR,
+  onSaveColor,
+  onSave,
   onSelect,
   onCancel,
   onInterrupt,
 }: ProjectSelectorProps) {
   const {exit} = useApp();
-  const {stdout} = useStdout();
-  const [query, setQuery] = useState(initialQuery);
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const queryRef = useRef(initialQuery);
-  const selectedIndexRef = useRef(0);
-  const filteredProjects = useMemo(() => filterProjects(projects, query), [projects, query]);
-  const safeSelectedIndex = filteredProjects.length
-    ? Math.min(selectedIndex, filteredProjects.length - 1)
-    : 0;
-  const selectedProject = filteredProjects[safeSelectedIndex];
-  const visibleCount = Math.max(1, (stdout.rows ?? 24) - 5);
-  const startIndex = Math.min(
-    Math.max(0, safeSelectedIndex - visibleCount + 1),
-    Math.max(0, filteredProjects.length - visibleCount),
-  );
-  const visibleProjects = filteredProjects.slice(startIndex, startIndex + visibleCount);
+  const {rows, columns} = useWindowSize();
+  const [state, setState] = useState(() => initialState(projects, initialQuery, groupColor));
+  // Keep the footer stationary when filtering, without filling a tall terminal with empty rows.
+  const fullHeight = useMemo(() => {
+    const groups = new Set(state.projects.map(project => project.group));
+    return state.projects.length + groups.size;
+  }, [state.projects]);
+  // A terminal can deliver several keys before React commits the next frame.
+  const latest = useRef(state);
 
-  useEffect(() => {
-    if (selectedIndex !== safeSelectedIndex) {
-      setSelectedIndex(safeSelectedIndex);
+  function update(patch: Partial<SelectorState>) {
+    latest.current = {...latest.current, error: '', ...patch};
+    setState(latest.current);
+  }
+
+  async function save(editor: SelectorEditor) {
+    if (editor.type === 'rename' && !editor.text.trim()) {
+      update({error: 'Enter a group name.'});
+      return;
     }
-    selectedIndexRef.current = safeSelectedIndex;
-  }, [safeSelectedIndex, selectedIndex]);
+    try {
+      if (editor.type === 'settings') {
+        if (!onSaveColor) return;
+        const color = GROUP_COLORS[editor.index]!;
+        update({saving: true});
+        await onSaveColor(color);
+        update({groupColor: color, editor: undefined, saving: false});
+        return;
+      }
+      if (!onSave) return;
+      const {query, list, index, marked, groupColor} = latest.current;
+      const path = list.items[index]?.project.path;
+      update({saving: true});
+      const refreshed = initialState(await onSave(projectEdit(editor)), query, groupColor);
+      const position = refreshed.list.items.findIndex(item => item.project.path === path);
+      update({
+        ...refreshed,
+        index: Math.max(0, position),
+        marked: editor.type === 'group' ? refreshed.marked : marked,
+      });
+    } catch (error) {
+      update({saving: false, error: error instanceof Error ? error.message : String(error)});
+    }
+  }
 
   useInput((input, key) => {
+    // Ink leaves tabs and Enter together when they arrive in a single chunk.
+    if (input.includes('\t')) {
+      for (const part of input.split(/(\t)/u)) {
+        if (part === '\t') {
+          handleInput('', {...key, tab: true});
+        } else if (part) {
+          handleInput(part, key);
+        }
+        if (/[\r\n]/u.test(part)) {
+          break;
+        }
+      }
+      return;
+    }
+    handleInput(input, key);
+  });
+
+  function handleInput(input: string, key: Key) {
+    const {projects, query, list, index, marked, editor, saving} = latest.current;
+    if (saving) {
+      return;
+    }
     if (key.ctrl && input === 'c') {
       onInterrupt();
       exit();
       return;
     }
     if (key.escape) {
-      onCancel();
-      exit();
-      return;
-    }
-    const inlineReturnIndex = input.search(/[\r\n]/u);
-    if (inlineReturnIndex >= 0) {
-      const appendedText = input
-        .slice(0, inlineReturnIndex)
-        .replace(CONTROL_CHARACTER_GLOBAL, '');
-      const nextQuery = queryRef.current + appendedText;
-      queryRef.current = nextQuery;
-      if (appendedText) {
-        selectedIndexRef.current = 0;
-        setQuery(nextQuery);
-        setSelectedIndex(0);
-      }
-      const currentProjects = filterProjects(projects, nextQuery);
-      const project = currentProjects[selectedIndexRef.current];
-      if (project) {
-        onSelect(project);
+      if (editor) {
+        update({editor: undefined});
+      } else {
+        onCancel();
         exit();
       }
       return;
     }
-    if (key.return) {
-      const currentProjects = filterProjects(projects, queryRef.current);
-      const project = currentProjects[selectedIndexRef.current];
-      if (project) {
-        onSelect(project);
-        exit();
-      }
-      return;
-    }
-    if (key.upArrow) {
-      const nextIndex = Math.max(0, selectedIndexRef.current - 1);
-      selectedIndexRef.current = nextIndex;
-      setSelectedIndex(nextIndex);
-      return;
-    }
-    if (key.downArrow) {
-      const currentProjects = filterProjects(projects, queryRef.current);
-      const nextIndex = Math.min(
-        Math.max(0, currentProjects.length - 1),
-        selectedIndexRef.current + 1,
-      );
-      selectedIndexRef.current = nextIndex;
-      setSelectedIndex(nextIndex);
-      return;
-    }
-    if (key.backspace || key.delete) {
-      const nextQuery = [...queryRef.current].slice(0, -1).join('');
-      queryRef.current = nextQuery;
-      selectedIndexRef.current = 0;
-      setQuery(nextQuery);
-      setSelectedIndex(0);
-      return;
-    }
-    const printableInput = input.replace(CONTROL_CHARACTER_GLOBAL, '');
-    if (printableInput && !key.ctrl && !key.meta) {
-      const nextQuery = queryRef.current + printableInput;
-      queryRef.current = nextQuery;
-      selectedIndexRef.current = 0;
-      setQuery(nextQuery);
-      setSelectedIndex(0);
-    }
-  });
 
+    const submit = key.return || /[\r\n]/u.test(input);
+    if (editor) {
+      let next = editor;
+      if (editor.type === 'settings') {
+        if (key.upArrow || key.downArrow) {
+          const count = GROUP_COLORS.length;
+          next = {...editor, index: (editor.index + (key.upArrow ? -1 : 1) + count) % count};
+        }
+      } else if (editor.type === 'rename') {
+        next = editName(editor, input, key);
+      } else if (key.upArrow || key.downArrow) {
+        next = moveEditor(editor, key.upArrow ? -1 : 1);
+      } else if (editor.type === 'group') {
+        const text = editText(editor.text, input, key).trimStart();
+        if (text !== editor.text) {
+          next = {...editor, text, index: 0};
+        }
+      }
+      if (next !== editor) {
+        update({editor: next});
+      }
+      if (submit) {
+        void save(next);
+      }
+      return;
+    }
+
+    if (onSaveColor && key.ctrl && input === 's') {
+      update({editor: {type: 'settings', index: GROUP_COLORS.indexOf(latest.current.groupColor)}});
+      return;
+    }
+    const selected = list.items[index];
+    if (onSave && key.ctrl && input === 'n' && selected) {
+      const name = selected.project.group;
+      if (name === undefined) {
+        update({error: 'Ungrouped · Use Ctrl+G to set a group.'});
+      } else {
+        update({editor: {type: 'rename', previousName: name, text: name}});
+      }
+      return;
+    }
+    if (onSave && key.ctrl && input === 'g') {
+      const targets = marked.size
+        ? projects.filter(project => marked.has(project.path))
+        : selected ? [selected.project] : [];
+      if (targets.length) {
+        update({editor: editGroup(projects, targets)});
+      }
+      return;
+    }
+    if (onSave && key.ctrl && input === 'r' && selected) {
+      update({editor: editOrder(projects, selected.project)});
+      return;
+    }
+    if (onSave && selected && ((key.ctrl && input === 'x') || (!query && input === ' '))) {
+      const next = new Set(marked);
+      const path = selected.project.path;
+      if (!next.delete(path)) {
+        next.add(path);
+      }
+      update({marked: next});
+      return;
+    }
+    if (key.leftArrow || key.rightArrow || key.tab) {
+      const count = list.groups.length;
+      if (selected && count > 1) {
+        const direction = key.leftArrow || (key.tab && key.shift) ? -1 : 1;
+        const group = list.groups[(selected.group.index + direction + count) % count]!;
+        update({index: group.start});
+      }
+      return;
+    }
+    if (key.upArrow || key.downArrow) {
+      const next = index + (key.upArrow ? -1 : 1);
+      if (list.items[next]) {
+        update({index: next});
+      }
+      return;
+    }
+
+    const text = editText(query, input, key);
+    if (text !== query) {
+      update({query: text, list: projectList(projects, text), index: 0});
+    }
+    if (submit) {
+      const item = latest.current.list.items[latest.current.index];
+      if (item) {
+        onSelect(item.project);
+        exit();
+      }
+    }
+  }
+
+  const {list, index, query, marked, editor} = state;
+  const framed = rows >= 12 && columns >= 22;
+  const selected = list.items[index];
+  if (editor?.type === 'settings') {
+    return (
+      <ColorSettings
+        index={editor.index}
+        current={state.groupColor}
+        preview={selected ? groupTitle(selected.group) : '# Projects'}
+        rows={rows}
+        columns={columns}
+        framed={framed}
+        saving={state.saving}
+        error={state.error}
+      />
+    );
+  }
+  if (editor) {
+    return <EditView editor={editor} rows={rows} framed={framed} saving={state.saving} error={state.error} />;
+  }
+
+  const showNavigation = rows >= 7;
+  const showEditing = Boolean(onSave) && rows >= 8;
+  // Search, both borders, path, hints, and one spare line for the shell.
+  const reserved = (framed ? 5 : 1) + 2 + Number(showNavigation) + Number(showEditing);
+  const height = Math.max(1, Math.min(fullHeight, rows - reserved));
   return (
     <Box flexDirection="column">
-      <Text bold>
-        Projects <Text dimColor>({filteredProjects.length}/{projects.length})</Text>
-      </Text>
-      <Text>
-        Search: <Text color="cyan">{query ? sanitize(query) : 'Type to filter'}</Text>
-      </Text>
-      {visibleProjects.length ? (
-        visibleProjects.map((project, offset) => {
-          const index = startIndex + offset;
-          const selected = index === safeSelectedIndex;
-          return (
-            <Box key={project.path} height={1} overflow="hidden">
-              <Text {...(selected ? {color: 'cyan' as const} : {})} bold={selected}>
-                {selected ? '›' : ' '} {sanitize(project.name)}
-              </Text>
-            </Box>
-          );
-        })
-      ) : (
-        <Text color="yellow">No matching projects.</Text>
-      )}
-      <Box height={1} overflow="hidden">
-        <Text dimColor>Path: </Text>
-        <Text dimColor wrap="truncate-start">
-          {selectedProject ? sanitize(selectedProject.path) : '—'}
+      <SearchBar
+        query={query}
+        count={list.items.length}
+        total={state.projects.length}
+        marked={marked.size}
+        group={selected ? `Group ${selected.group.index + 1}/${list.groups.length}` : ''}
+        columns={columns}
+        framed={framed}
+      />
+      <ProjectFrame columns={columns} height={height} framed={framed}>
+        <ProjectRows
+          list={list}
+          index={index}
+          marked={marked}
+          height={height}
+          groupColor={state.groupColor}
+          query={query}
+        />
+      </ProjectFrame>
+      <ProjectPath project={selected?.project} />
+      {showNavigation ? (
+        <Text dimColor wrap="truncate-end">
+          {navigationHints(columns, Boolean(onSaveColor))}
         </Text>
-      </Box>
-      <Text dimColor>↑↓ Move · Enter Select · Esc Cancel</Text>
+      ) : null}
+      {state.error ? <Text color="yellow" wrap="truncate-end">{sanitize(state.error)}</Text> : showEditing ? (
+        <Text dimColor wrap="truncate-end">{editHints(columns, query)}</Text>
+      ) : null}
     </Box>
   );
 }
 
-export function sanitize(value: string): string {
-  return value.replace(CONTROL_CHARACTER_GLOBAL, '�');
+function navigationHints(columns: number, settings: boolean): string {
+  const suffix = settings ? (columns >= 36 ? '  Ctrl+S Settings' : '  ^S Settings') : '';
+  const available = columns - suffix.length;
+  const hints = [
+    '↑↓ Move · ←→ / Tab Group · Enter Select · Esc Cancel',
+    '↑↓ Move  ←→/Tab Group  Enter Select  Esc Exit',
+    '↑↓ Move  ←→ Group  Enter Select  Esc Exit',
+    '↑↓ Move ←→ Group ↵ Go Esc Exit',
+    '↑↓  ←→/Tab  Enter  Esc',
+    '↑↓ ←→ ↵ Esc',
+  ];
+  const navigation = hints.find(hint => hint.length <= available);
+  return navigation ? navigation + suffix : suffix.trim() || '↑↓ ←→ ↵ Esc';
+}
+
+function editHints(columns: number, query: string): string {
+  const mark = query ? 'Ctrl+X' : 'Space';
+  if (columns >= 70) {
+    return `${mark} Mark · Ctrl+G Set group · Ctrl+N Rename group · Ctrl+R Reorder`;
+  }
+  if (columns >= 56) {
+    return `${mark} Mark  Ctrl+G Group  Ctrl+N Rename  Ctrl+R Reorder`;
+  }
+  if (columns >= 38) {
+    return `${query ? '^X' : 'Space'} Mark ^G Group ^N Rename ^R Order`;
+  }
+  return `${query ? '^X' : 'Space'} Mark  ^G ^N ^R`;
+}
+
+function ProjectRows({list, index, marked, height, groupColor, query}: {
+  query: string;
+  list: ProjectList;
+  index: number;
+  marked: Set<string>;
+  height: number;
+  groupColor: GroupColor;
+}) {
+  if (!list.items.length) {
+    return <Text color="yellow" wrap="truncate-end">No matching projects.</Text>;
+  }
+  const visible = visibleItems(list, index, height);
+  const titleStyle = groupTitleStyle(groupColor);
+  return (
+    <>
+      {visible.map(({project, group, index: position}, offset) => {
+        const mark = marked.has(project.path) ? '[x]' : '[ ]';
+        return (
+          <Fragment key={project.path}>
+            {height > 1 && (offset === 0 || position === group.start) ? (
+              <Text bold wrap="truncate-end" dimColor={group !== list.items[index]?.group} {...titleStyle}>
+                {groupTitle(group)}
+              </Text>
+            ) : null}
+            <Choice
+              selected={position === index}
+              label={project.name}
+              prefix={marked.size ? `${mark} ` : ''}
+              query={query}
+              indent={1}
+            />
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+function editText(value: string, input: string, key: Key): string {
+  if (key.backspace || key.delete) {
+    return [...value].slice(0, -1).join('');
+  }
+  if (key.ctrl || key.meta) {
+    return value;
+  }
+  return value + sanitize(input.split(/[\r\n]/u, 1)[0]!, '');
+}
+
+function editName(editor: RenameEditor, input: string, key: Key): RenameEditor {
+  if (key.ctrl && input === 'u') {
+    return {...editor, text: '', cursor: 0};
+  }
+  const chars = [...editor.text];
+  const {cursor} = editor;
+  if (key.leftArrow || key.rightArrow) {
+    const position = cursor === undefined
+      ? (key.leftArrow ? 0 : chars.length)
+      : Math.min(chars.length, Math.max(0, cursor + (key.leftArrow ? -1 : 1)));
+    return {...editor, cursor: position};
+  }
+  const insert = [...editText('', input, key)];
+  if (!insert.length && !key.backspace && !key.delete) {
+    return editor;
+  }
+  if (cursor === undefined) {
+    return {...editor, text: insert.join(''), cursor: insert.length};
+  }
+  const start = key.backspace ? Math.max(0, cursor - 1) : cursor;
+  const end = key.delete ? cursor + 1 : cursor;
+  const text = chars.slice(0, start).join('') + insert.join('') + chars.slice(end).join('');
+  return {...editor, text, cursor: start + insert.length};
 }
