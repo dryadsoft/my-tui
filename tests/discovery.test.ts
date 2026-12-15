@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 describe('discoverProjects', () => {
-  it('returns each configured directory as one project without reading its children', async () => {
+  it('returns each configured directory with its group and order without reading children', async () => {
     const directory = await makeTemporaryDirectory();
     const alpha = path.join(directory, 'Alpha');
     const beta = path.join(directory, 'Beta');
@@ -24,7 +24,7 @@ describe('discoverProjects', () => {
     await mkdir(path.join(beta, 'another-child'), {recursive: true});
 
     const result = await discoverProjects(config([
-      {path: beta, label: 'Beta Project'},
+      {path: beta, label: 'Beta Project', group: 'Tools', order: 0},
       {path: alpha, label: 'Alpha Project'},
     ]));
 
@@ -32,7 +32,7 @@ describe('discoverProjects', () => {
     expect(result.readableProjectCount).toBe(2);
     expect(result.projects).toEqual([
       {name: 'Alpha Project', path: alpha},
-      {name: 'Beta Project', path: beta},
+      {name: 'Beta Project', path: beta, group: 'Tools', order: 0},
     ]);
     expect(result.projects.some(project => project.path.includes('nested'))).toBe(false);
   });

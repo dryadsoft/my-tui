@@ -47,6 +47,8 @@ async function discoverProject(entry: ProjectEntry): Promise<{
       project: {
         name: entry.label,
         path: entry.path,
+        ...(entry.group === undefined ? {} : {group: entry.group}),
+        ...(entry.order === undefined ? {} : {order: entry.order}),
         canonicalPath: await realpath(entry.path),
       },
     };

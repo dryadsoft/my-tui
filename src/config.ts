@@ -10,6 +10,7 @@ import {
 } from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {parseGroupColor, type GroupColor} from './group-color.js';
 import type {AppConfig, ProjectEntry} from './types.js';
 
 const UNSAFE_PATH_CHARACTER = /[\0\r\n]/u;
@@ -63,7 +64,7 @@ export async function writeConfig(
   configPath: string,
   config: AppConfig,
 ): Promise<void> {
-  validateConfig(config, configPath);
+  const normalizedConfig = validateConfig(config, configPath);
   const directory = path.dirname(configPath);
   await mkdir(directory, {recursive: true});
 
@@ -73,7 +74,7 @@ export async function writeConfig(
   );
 
   try {
-    await writeFile(temporaryPath, `${JSON.stringify(config, null, 2)}\n`, {
+    await writeFile(temporaryPath, `${JSON.stringify(normalizedConfig, null, 2)}\n`, {
       encoding: 'utf8',
       flag: 'wx',
       mode: 0o600,
@@ -85,12 +86,19 @@ export async function writeConfig(
   }
 }
 
+export async function setGroupColor(configPath: string, groupColor: GroupColor): Promise<void> {
+  const config = await readConfig(configPath);
+  await writeConfig(configPath, {...config, groupColor});
+}
+
 export async function addProject(
   config: AppConfig,
   inputPath: string,
   label: string | undefined,
   context: PathContext = {},
+  group?: string,
 ): Promise<{config: AppConfig; project: ProjectEntry; updated: boolean}> {
+  const normalizedGroup = group === undefined ? undefined : validateGroup(group);
   const normalizedPath = await normalizeExistingDirectory(inputPath, context);
   const normalizedLabel = label
     ? validateLabel(label)
@@ -103,24 +111,116 @@ export async function addProject(
       throw new Error('Failed to read the existing project.');
     }
 
-    const project = label
-      ? {...existing, label: normalizedLabel}
-      : existing;
+    const project = {
+      ...existing,
+      label: label ? normalizedLabel : existing.label,
+      ...(normalizedGroup === undefined ? {} : {group: normalizedGroup}),
+    };
+    if (project.group !== existing.group) {
+      delete project.order;
+    }
     const projects = [...config.projects];
     projects[existingIndex] = project;
     return {
       config: {...config, projects},
       project,
-      updated: Boolean(label && existing.label !== normalizedLabel),
+      updated: project.label !== existing.label || project.group !== existing.group,
     };
   }
 
-  const project = {path: normalizedPath, label: normalizedLabel};
+  const project = {
+    path: normalizedPath,
+    label: normalizedLabel,
+    ...(normalizedGroup === undefined ? {} : {group: normalizedGroup}),
+  };
   return {
     config: {...config, projects: [...config.projects, project]},
     project,
     updated: true,
   };
+}
+
+export async function setProjectGroup(
+  configPath: string,
+  paths: string[],
+  group: string | undefined,
+): Promise<AppConfig> {
+  const normalizedGroup = group === undefined ? undefined : validateGroup(group);
+  const config = await readConfig(configPath);
+  getRegisteredProjects(config, paths);
+  const selectedPaths = new Set(paths);
+  const projects = config.projects.map(project => {
+    if (!selectedPaths.has(project.path) || project.group === normalizedGroup) {
+      return project;
+    }
+    const {path, label} = project;
+    return normalizedGroup === undefined ? {path, label} : {path, label, group: normalizedGroup};
+  });
+  const updated = {...config, projects};
+  await writeConfig(configPath, updated);
+  return updated;
+}
+
+export async function renameProjectGroup(
+  configPath: string,
+  previousName: string,
+  newName: string,
+): Promise<AppConfig> {
+  const source = validateGroup(previousName);
+  const destination = validateGroup(newName);
+  const config = await readConfig(configPath);
+
+  if (!config.projects.some(project => project.group === source)) {
+    throw new Error('Group no longer exists.');
+  }
+  if (source === destination) {
+    return config;
+  }
+  if (config.projects.some(project => project.group === destination)) {
+    throw new Error('Group name already in use.');
+  }
+
+  const projects = config.projects.map(project =>
+    project.group === source ? {...project, group: destination} : project,
+  );
+  const updated = {...config, projects};
+  await writeConfig(configPath, updated);
+  return updated;
+}
+
+export async function setProjectOrder(configPath: string, paths: string[]): Promise<AppConfig> {
+  const orders = new Map(paths.map((projectPath, index) => [projectPath, index]));
+  if (orders.size !== paths.length) {
+    throw new Error('Project order must contain distinct paths.');
+  }
+
+  const config = await readConfig(configPath);
+  const selectedProjects = getRegisteredProjects(config, paths);
+  if (selectedProjects.some(project => project.group !== selectedProjects[0]?.group)) {
+    throw new Error('Projects must belong to the same group to change their order.');
+  }
+
+  const projects = config.projects.map(project => {
+    const order = orders.get(project.path);
+    return order === undefined ? project : {...project, order};
+  });
+  const updated = {...config, projects};
+  await writeConfig(configPath, updated);
+  return updated;
+}
+
+function getRegisteredProjects(config: AppConfig, paths: string[]): ProjectEntry[] {
+  if (!paths.length) {
+    throw new Error('No projects selected.');
+  }
+  const byPath = new Map(config.projects.map(project => [project.path, project]));
+  return paths.map(projectPath => {
+    const project = byPath.get(projectPath);
+    if (!project) {
+      throw new Error(`Project is not registered: ${projectPath}`);
+    }
+    return project;
+  });
 }
 
 export async function removeProject(
@@ -227,13 +327,32 @@ function validateLabel(label: string): string {
   return normalized;
 }
 
+function validateGroup(group: unknown): string {
+  if (typeof group !== 'string') {
+    throw new Error('Project group must be a string.');
+  }
+  if (CONTROL_CHARACTER.test(group)) {
+    throw new Error('Project groups cannot contain control characters.');
+  }
+  const normalized = group.trim();
+  if (!normalized) {
+    throw new Error('Project group cannot be empty.');
+  }
+  return normalized;
+}
+
 function validateConfig(value: unknown, configPath: string): AppConfig {
   if (!isRecord(value)) {
     throw new Error(`Unsupported config schema: ${configPath}`);
   }
 
   if (value.version === 2 && Array.isArray(value.projects)) {
-    return {version: 2, projects: validateEntries(value.projects, configPath)};
+    const groupColor = parseGroupColor(value.groupColor);
+    return {
+      version: 2,
+      projects: validateEntries(value.projects, configPath),
+      ...(groupColor === undefined ? {} : {groupColor}),
+    };
   }
 
   if (value.version === 1 && Array.isArray(value.roots)) {
@@ -257,7 +376,21 @@ function validateEntries(values: unknown[], configPath: string): ProjectEntry[] 
       throw new Error(`Invalid project at config index ${index}: ${configPath}`);
     }
 
-    return {path: project.path, label: project.label};
+    const entry: ProjectEntry = {path: project.path, label: project.label};
+    if (project.group !== undefined) {
+      try {
+        entry.group = validateGroup(project.group);
+      } catch (error) {
+        throw new Error(`Invalid project group at config index ${index}: ${configPath}`, {cause: error});
+      }
+    }
+    if (project.order !== undefined) {
+      if (typeof project.order !== 'number' || !Number.isSafeInteger(project.order) || project.order < 0) {
+        throw new Error(`Invalid project order at config index ${index}: ${configPath}`);
+      }
+      entry.order = project.order;
+    }
+    return entry;
   });
 }
 

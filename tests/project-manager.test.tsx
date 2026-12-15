@@ -82,8 +82,8 @@ describe('ProjectManager', () => {
       path: `${workspace}/Match ${index}`,
     }));
     const first = matches[0]!;
-    const custom = {path: first.path, label: 'Custom Match'};
-    const outside = {path: '/elsewhere/Registered', label: 'Registered'};
+    const custom = {path: first.path, label: 'Custom Match', group: 'Apps', order: 1};
+    const outside = {path: '/elsewhere/Registered', label: 'Registered', group: 'Tools', order: 0};
     const onSave = vi.fn();
     const instance = renderManager({
       scan,
