@@ -28,7 +28,47 @@ const groupedProjects: Project[] = [
   {name: 'Worker', path: '/work/worker', group: 'Servers'},
 ];
 
+async function resize(instance: ReturnType<typeof render>, columns: number) {
+  Object.defineProperty(instance.stdout, 'columns', {value: columns, configurable: true});
+  instance.stdout.emit('resize');
+  await renderTick();
+}
+
 describe('ProjectSelector', () => {
+  it('moves across grid cells, skips headers and keeps the selected path on resize', async () => {
+    const onSelect = vi.fn();
+    const entries = [...projects, {name: 'Delta', path: '/d'}, {name: 'Echo', path: '/e'}];
+    const instance = render(
+      <ProjectSelector projects={entries} onSelect={onSelect} onCancel={vi.fn()} onInterrupt={vi.fn()} />,
+    );
+    await resize(instance, 80);
+    expect(instance.lastFrame()).toMatch(/› Alpha +베타 Project +│/u);
+    instance.stdin.write('\u001B[C\u001B[B');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('Path: /d');
+    await resize(instance, 120);
+    expect(instance.lastFrame()).toMatch(/Alpha +베타 Project +Gamma/u);
+    expect(instance.lastFrame()).toContain('› Delta');
+    instance.stdin.write('\u001B[A\u001B[C\u001B[C\u001B[B');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('› Echo');
+    instance.stdin.write('\u001B[C\u001B[D\r');
+    await renderTick();
+    expect(onSelect).toHaveBeenCalledWith(entries[3]);
+  });
+
+  it('moves vertically between groups in the same column and jumps by Tab', async () => {
+    const instance = render(
+      <ProjectSelector projects={groupedProjects} onSelect={vi.fn()} onCancel={vi.fn()} onInterrupt={vi.fn()} />,
+    );
+    instance.stdin.write('\u001B[C\u001B[B');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('› Worker');
+    instance.stdin.write('\t');
+    await renderTick();
+    expect(instance.lastFrame()).toContain('› Utilities');
+  });
+
   it('separates search from the list and keeps the selected path at a stable row', async () => {
     const instance = render(
       <ProjectSelector
@@ -44,7 +84,7 @@ describe('ProjectSelector', () => {
     expect(initial[2]).toMatch(/^╰─+╯$/u);
     expect(initial[3]).toMatch(/^╭(─+) Projects \1╮$/u);
     expect(initial[4]).toMatch(/^│ # Apps \(2\) +│$/u);
-    expect(initial[5]).toMatch(/^│  › Target Mobile +│$/u);
+    expect(initial[5]).toMatch(/^│  › Target Mobile +Target Tablet +│$/u);
     const footer = initial.indexOf('Path: /work/apps/mobile');
     expect(initial[footer - 1]).toMatch(/^╰─+╯$/u);
 
@@ -104,6 +144,7 @@ describe('ProjectSelector', () => {
         onInterrupt={vi.fn()}
       />,
     );
+    await resize(instance, 79);
 
     const initialFrame = panelText(instance.lastFrame());
     expect(initialFrame).toContain('Ungrouped (3)\n › Alpha\n   베타 Project\n   Gamma');
@@ -127,6 +168,7 @@ describe('ProjectSelector', () => {
         onInterrupt={vi.fn()}
       />,
     );
+    await resize(instance, 79);
 
     const lines = (panelText(instance.lastFrame())).split('\n');
     expect(lines.filter(line => /Apps|Servers|Tools|Target |Worker|Utilities/u.test(line))).toEqual([
@@ -161,6 +203,7 @@ describe('ProjectSelector', () => {
         onInterrupt={vi.fn()}
       />,
     );
+    await resize(instance, 79);
 
     const steps = [
       ['\u001B[B', 'Target Tablet'],
@@ -194,7 +237,7 @@ describe('ProjectSelector', () => {
       />,
     );
 
-    instance.stdin.write('\u001B[C');
+    instance.stdin.write('\t');
     await renderTick();
     expect(instance.lastFrame()).toContain('› Target Server');
 
@@ -223,6 +266,7 @@ describe('ProjectSelector', () => {
         onInterrupt={vi.fn()}
       />,
     );
+    await resize(instance, 79);
 
     instance.stdin.write('\u001B[B');
     await renderTick();

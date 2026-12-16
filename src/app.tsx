@@ -5,7 +5,7 @@ import {
   editGroup, editOrder, moveEditor, projectEdit,
   type Editor, type ProjectEdit, type RenameEditor,
 } from './project-editor.js';
-import {orderProjects, projectList, visibleItems, type ProjectList} from './project-groups.js';
+import {moveInGrid, orderProjects, projectList, projectRows, visibleRows, type ProjectList} from './project-groups.js';
 import {
   Choice, ColorSettings, EditView, groupTitle, ProjectFrame, ProjectPath, sanitize, SearchBar,
 } from './selector-ui.js';
@@ -66,11 +66,14 @@ export function ProjectSelector({
   const {exit} = useApp();
   const {rows, columns} = useWindowSize();
   const [state, setState] = useState(() => initialState(projects, initialQuery, groupColor));
-  // Keep the footer stationary when filtering, without filling a tall terminal with empty rows.
+  const gridColumns = columns >= 120 ? 3 : columns >= 80 ? 2 : 1;
+  // Keep the footer stationary when filtering.
   const fullHeight = useMemo(() => {
-    const groups = new Set(state.projects.map(project => project.group));
-    return state.projects.length + groups.size;
-  }, [state.projects]);
+    const counts = new Map<string | undefined, number>();
+    for (const {group} of state.projects) counts.set(group, (counts.get(group) ?? 0) + 1);
+    return [...counts.values()].reduce((height, count) => height + 1 + Math.ceil(count / gridColumns), 0);
+  }, [state.projects, gridColumns]);
+  const grid = useMemo(() => projectRows(state.list, gridColumns), [state.list, gridColumns]);
   // A terminal can deliver several keys before React commits the next frame.
   const latest = useRef(state);
 
@@ -210,7 +213,7 @@ export function ProjectSelector({
       update({marked: next});
       return;
     }
-    if (key.leftArrow || key.rightArrow || key.tab) {
+    if (key.tab || (gridColumns === 1 && (key.leftArrow || key.rightArrow))) {
       const count = list.groups.length;
       if (selected && count > 1) {
         const direction = key.leftArrow || (key.tab && key.shift) ? -1 : 1;
@@ -219,11 +222,11 @@ export function ProjectSelector({
       }
       return;
     }
-    if (key.upArrow || key.downArrow) {
-      const next = index + (key.upArrow ? -1 : 1);
-      if (list.items[next]) {
-        update({index: next});
-      }
+    if (key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) {
+      const currentGrid = list === state.list ? grid : projectRows(list, gridColumns);
+      const dx = key.leftArrow ? -1 : key.rightArrow ? 1 : 0;
+      const dy = key.upArrow ? -1 : key.downArrow ? 1 : 0;
+      update({index: moveInGrid(currentGrid, index, dx, dy)});
       return;
     }
 
@@ -279,7 +282,8 @@ export function ProjectSelector({
       />
       <ProjectFrame columns={columns} height={height} framed={framed}>
         <ProjectRows
-          list={list}
+          grid={grid}
+          cellWidth={Math.floor((columns - (framed ? 4 : 0)) / gridColumns)}
           index={index}
           marked={marked}
           height={height}
@@ -290,7 +294,7 @@ export function ProjectSelector({
       <ProjectPath project={selected?.project} />
       {showNavigation ? (
         <Text dimColor wrap="truncate-end">
-          {navigationHints(columns, Boolean(onSaveColor))}
+          {navigationHints(columns, Boolean(onSaveColor), gridColumns)}
         </Text>
       ) : null}
       {state.error ? <Text color="yellow" wrap="truncate-end">{sanitize(state.error)}</Text> : showEditing ? (
@@ -300,8 +304,9 @@ export function ProjectSelector({
   );
 }
 
-function navigationHints(columns: number, settings: boolean): string {
+function navigationHints(columns: number, settings: boolean, gridColumns: number): string {
   const suffix = settings ? (columns >= 36 ? '  Ctrl+S Settings' : '  ^S Settings') : '';
+  if (gridColumns > 1) return '↑↓←→ Move · Tab/Shift+Tab Group · Enter Select · Esc Cancel' + suffix;
   const available = columns - suffix.length;
   const hints = [
     '↑↓ Move · ←→ / Tab Group · Enter Select · Esc Cancel',
@@ -329,40 +334,44 @@ function editHints(columns: number, query: string): string {
   return `${query ? '^X' : 'Space'} Mark  ^G ^N ^R`;
 }
 
-function ProjectRows({list, index, marked, height, groupColor, query}: {
+function ProjectRows({grid, cellWidth, index, marked, height, groupColor, query}: {
   query: string;
-  list: ProjectList;
+  grid: ReturnType<typeof projectRows>;
+  cellWidth: number;
   index: number;
   marked: Set<string>;
   height: number;
   groupColor: GroupColor;
 }) {
-  if (!list.items.length) {
+  if (!grid.length) {
     return <Text color="yellow" wrap="truncate-end">No matching projects.</Text>;
   }
-  const visible = visibleItems(list, index, height);
+  const visible = visibleRows(grid, index, height);
   const titleStyle = groupTitleStyle(groupColor);
   return (
     <>
-      {visible.map(({project, group, index: position}, offset) => {
-        const mark = marked.has(project.path) ? '[x]' : '[ ]';
-        return (
-          <Fragment key={project.path}>
-            {height > 1 && (offset === 0 || position === group.start) ? (
-              <Text bold wrap="truncate-end" dimColor={group !== list.items[index]?.group} {...titleStyle}>
-                {groupTitle(group)}
-              </Text>
-            ) : null}
-            <Choice
-              selected={position === index}
-              label={project.name}
-              prefix={marked.size ? `${mark} ` : ''}
-              query={query}
-              indent={1}
-            />
-          </Fragment>
-        );
-      })}
+      {visible.map(({items, group, start}, offset) => (
+        <Fragment key={start}>
+          {height > 1 && (offset === 0 || start === group.start) ? (
+            <Text bold wrap="truncate-end" dimColor={index < group.start || index >= group.start + group.count} {...titleStyle}>
+              {groupTitle(group)}
+            </Text>
+          ) : null}
+          <Box height={1}>
+            {items.map(({project, index: position}) => (
+              <Box key={project.path} width={cellWidth} flexDirection="column">
+                <Choice
+                  selected={position === index}
+                  label={project.name}
+                  prefix={marked.size ? (marked.has(project.path) ? '[x] ' : '[ ] ') : ''}
+                  query={query}
+                  indent={1}
+                />
+              </Box>
+            ))}
+          </Box>
+        </Fragment>
+      ))}
     </>
   );
 }

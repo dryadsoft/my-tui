@@ -41,7 +41,7 @@ describe('editing in the project selector', () => {
     const onSaveColor = vi.fn(async () => {});
     const onSave = vi.fn(async () => projects);
     const {keys, onSelect, onCancel} = openSelector(onSave, '', projects, {onSaveColor});
-    const original = await keys('a', '\u001B[B', '\u0018');
+    const original = await keys('a', '\u001B[C', '\u0018');
     expect(original).toContain('Ctrl+S Settings');
     expect(original).toContain('› [x] Beta');
     const settings = await keys('\u0013');
@@ -193,7 +193,7 @@ describe('editing in the project selector', () => {
     const {keys, onSelect} = openSelector(onSave);
     const frame = await keys('\u0012', '\u001B[B\u001B[B\r');
     expect(onSave).toHaveBeenCalledWith({type: 'order', paths: [beta.path, alpha.path]});
-    expect(frame).toContain('# Apps (2)\n   Beta\n › Alpha');
+    expect(frame).toMatch(/# Apps \(2\)\n   Beta +› Alpha/u);
     expect(onSelect).not.toHaveBeenCalled();
     await keys('\r');
     expect(onSelect).toHaveBeenCalledWith(saved[0]);

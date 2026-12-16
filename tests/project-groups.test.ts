@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {orderProjects, projectList, visibleItems} from '../src/project-groups.js';
+import {orderProjects, projectList, projectRows, visibleRows} from '../src/project-groups.js';
 import type {Project} from '../src/types.js';
 
 describe('project groups', () => {
@@ -29,15 +29,16 @@ describe('project groups', () => {
     ]);
   });
 
-  it('keeps the cursor and group headings in bounds at every position in a short terminal', () => {
+  it.each([1, 2, 3])('keeps the cursor and headings in bounds with %i columns', columns => {
     const projects = Array.from({length: 40}, (_, index) => ({
       name: String(index), path: `/work/${index}`, group: index < 24 ? 'Long' : String(index),
     }));
     const list = projectList(projects, '');
+    const rows = projectRows(list, columns);
     for (const height of [1, 2, 3, 6, 18]) {
       for (const current of list.items) {
-        const visible = visibleItems(list, current.index, height);
-        expect(visible).toContain(current);
+        const visible = visibleRows(rows, current.index, height);
+        expect(visible.flatMap(row => row.items)).toContain(current);
         const headings = height === 1 ? 0 : new Set(visible.map(item => item.group)).size;
         expect(visible.length + headings).toBeLessThanOrEqual(height);
       }

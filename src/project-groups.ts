@@ -60,19 +60,39 @@ export function projectList(ordered: Project[], query: string): ProjectList {
   return {items, groups};
 }
 
-export function visibleItems(list: ProjectList, index: number, height: number): ProjectItem[] {
-  const selected = list.items[index];
-  if (!selected || height < 2) {
-    return selected ? [selected] : [];
-  }
+export function projectRows(list: ProjectList, columns: number) {
+  return list.groups.flatMap(group => {
+    const end = group.start + group.count;
+    return Array.from({length: Math.ceil(group.count / columns)}, (_, offset) => {
+      const start = group.start + offset * columns;
+      return {group, start, items: list.items.slice(start, Math.min(start + columns, end))};
+    });
+  });
+}
 
-  // Each group adds one non-selectable row. Reserve the top row for a heading
-  // even when scrolling through the middle of a long group.
-  const selectedRow = index + selected.group.index + 1;
-  const lastStart = list.items.length + list.groups.length - height;
+type ProjectRow = ReturnType<typeof projectRows>[number];
+
+export function moveInGrid(rows: ProjectRow[], index: number, dx: number, dy: number): number {
+  const y = rows.findIndex(row => index >= row.start && index < row.start + row.items.length);
+  const current = rows[y];
+  const target = rows[y + dy];
+  if (!current || !target) return index;
+  const x = index - current.start + dx;
+  // A shorter row may end before the current column.
+  return target.items[dy ? Math.min(x, target.items.length - 1) : x]?.index ?? index;
+}
+
+export function visibleRows(rows: ProjectRow[], index: number, height: number): ProjectRow[] {
+  const selected = rows.findIndex(row => index >= row.start && index < row.start + row.items.length);
+  if (selected < 0) return [];
+  if (height < 2) return rows.slice(selected, selected + 1);
+
+  // Reserve the top line for a heading even when scrolling within a group.
+  const selectedRow = selected + rows[selected]!.group.index + 1;
+  const lastStart = rows.length + rows.at(-1)!.group.index + 1 - height;
   const start = Math.max(0, Math.min(selectedRow - Math.floor(height / 2), lastStart));
-  return list.items.filter(item => {
-    const row = item.index + item.group.index + 1;
+  return rows.filter(({group}, offset) => {
+    const row = offset + group.index + 1;
     return row > start && row < start + height;
   });
 }
